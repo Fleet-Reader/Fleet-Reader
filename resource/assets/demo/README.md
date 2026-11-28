@@ -46,4 +46,4 @@ timeline has the same shape in every language. The walkthrough searches for "moo
 language arrives, give that step a localized search term (`toolbar:` takes a Fluent `key:`) and
 make sure several feeds in every set contain it.
 
-The articles were written for Fleet Reader and are covered by [GPL-2.0-or-later](../../../LICENSE.txt).
+Credit the Fleet Reader contributors for the original sample articles, licensed under [Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/).

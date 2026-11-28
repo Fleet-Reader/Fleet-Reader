@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
   <!-- Fleet Reader: the feed symbol as a sail. The dot and two arcs hang from the mast, above a
        hull on a calm sea. Layers follow docs/icons.md in the day repository. -->
   <defs>

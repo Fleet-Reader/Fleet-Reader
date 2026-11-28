@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: CC-BY-SA-4.0
+
 language_name = English
 app_title = Fleet Reader
 nav_all_unread = All Unread

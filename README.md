@@ -95,3 +95,7 @@ before tagging. Missing published dependencies must be released first; a Git fal
 permitted. After local patched development, regenerate/validate the crates.io lock in isolation
 so the release does not inherit machine-local sources. App Fair submission rebuilds use the
 same pinned lock and CLI. Committing or pushing still requires the maintainer's permission.
+
+## Resource license
+
+Original artwork and other app-owned resources, including translations, icons, audio, and data, are licensed under [Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/) (`CC-BY-SA-4.0`). Third-party resources retain their own licenses and attribution.

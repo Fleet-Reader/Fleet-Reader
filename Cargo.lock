@@ -85,7 +85,7 @@ version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -96,7 +96,7 @@ checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -627,7 +627,9 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "day-app"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7617b15ad391793b38874144f1470b4d93c367c84ac65da6ddcc66cdfe0017e6"
 dependencies = [
  "day-core",
  "day-geometry",
@@ -661,11 +663,15 @@ dependencies = [
 
 [[package]]
 name = "day-async"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4741b0916c08882109150d0b9543b3bb6df7a005c95be40c0a3a33847671b473"
 
 [[package]]
 name = "day-bridge"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "431958218b3ca47796c6a5559c83e2b5adefc2dba34e32cadfb5fc500b5415d7"
 dependencies = [
  "day-async",
  "day-macros",
@@ -674,7 +680,9 @@ dependencies = [
 
 [[package]]
 name = "day-build"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0562282775d9f3061d305ffc7716f16ce6cbbb88ac1e7fd715015623b436cf14"
 dependencies = [
  "cc",
  "day-fonts",
@@ -684,7 +692,9 @@ dependencies = [
 
 [[package]]
 name = "day-core"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce34f80b0cf62f9a30bb1a769040dca03d5f0f23e9f60b65e0d5f36e68af1434"
 dependencies = [
  "anstream",
  "anstyle",
@@ -703,15 +713,21 @@ dependencies = [
 
 [[package]]
 name = "day-fonts"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c01cbe8e524c0ea8b5f045021714fb57fb8a401eb5d1f8dd164c4618fc6c30d"
 
 [[package]]
 name = "day-geometry"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42fe063224606bb16e5a0c247925f06c08f297ef1895654ffd2f1cbb368c725c"
 
 [[package]]
 name = "day-localization"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e3c4cfff88dc3e88933d4eac1de2e2df9de073557c2b532215591a49dcfcfb7"
 dependencies = [
  "day-reactive",
  "fluent-bundle",
@@ -730,7 +746,9 @@ dependencies = [
 
 [[package]]
 name = "day-localization-ui"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "725ba9f602d7be9ccfd3a701e7699dea50e94915e3de79041244cbac7053e6a3"
 dependencies = [
  "day-core",
  "day-localization",
@@ -738,19 +756,26 @@ dependencies = [
 
 [[package]]
 name = "day-macros"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc3222bbc4edc669496d5b0e2b8025214d68fd80254b425e92c28e0f40817b14"
 
 [[package]]
 name = "day-mock"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9c45608ce7c3ece6682f367e07c787b00fd0928daabf190c04784281e89d2f37"
 dependencies = [
  "day-async",
+ "day-reactive",
  "day-spec",
 ]
 
 [[package]]
 name = "day-model"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a58c2a831a66f26d6af2add4e618a5623a1bd08972ce97ba2479c9ca196bebf8"
 dependencies = [
  "day-reactive",
  "uuid",
@@ -758,7 +783,9 @@ dependencies = [
 
 [[package]]
 name = "day-part-clipboard"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "764e42275a7e5cac2fb59b25b14baac640ed7e898aa5d5470db23c305f8e276c"
 dependencies = [
  "base64",
  "day-async",
@@ -772,26 +799,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "day-part-connectivity"
-version = "0.7.12"
-dependencies = [
- "cc",
- "day-bridge",
- "day-build",
- "day-platform-android",
- "libloading",
- "windows",
-]
-
-[[package]]
 name = "day-part-http"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0eaca36dcc6d9cc3b3e7143f19db5ba6ae91544569a68abc961b707d641338af"
 dependencies = [
  "block2",
  "day-async",
  "day-bridge",
  "day-build",
- "day-part-connectivity",
  "day-platform-android",
  "futures-util",
  "httpdate",
@@ -813,7 +829,9 @@ dependencies = [
 
 [[package]]
 name = "day-part-preferences"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94585c31dfb188bfda81f578238858d737138553a05c650e4300e74f594c57ba"
 dependencies = [
  "day-bridge",
  "day-build",
@@ -828,6 +846,8 @@ dependencies = [
 [[package]]
 name = "day-persistence"
 version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16e53db1911310b8e1d68bd941b84c809194ad21fe25c453a964402fd5382c69"
 dependencies = [
  "day-async",
  "day-macros",
@@ -846,10 +866,34 @@ dependencies = [
 [[package]]
 name = "day-persistence-macros"
 version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c8cb46437df8eb9edca8a702ae0f24b0fb55a17104d7b80b8d80b5e1bbbff3e"
+
+[[package]]
+name = "day-piece-appfair"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5fe9dc1c3908809157d1218d2324cc742c0f35e6e03742e3ad72da0900bd7144"
+dependencies = [
+ "day-app",
+ "day-build",
+ "day-core",
+ "day-localization",
+ "day-localization-ui",
+ "day-part-http",
+ "day-piece-settings",
+ "day-process",
+ "day-reactive",
+ "day-spec",
+ "log",
+ "serde_json",
+]
 
 [[package]]
 name = "day-piece-charts"
 version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87122ee2456b61b6fcda81409d1f95809b972dd2c14d13c2ecf1ac54349d7507"
 dependencies = [
  "day-core",
  "day-geometry",
@@ -861,7 +905,9 @@ dependencies = [
 
 [[package]]
 name = "day-piece-settings"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "438a6bcf5e8958134d2f527f7077fed2763b71d69d040c026b8d97cb6173f0e5"
 dependencies = [
  "cc",
  "day-core",
@@ -895,7 +941,9 @@ dependencies = [
 
 [[package]]
 name = "day-piece-swiftui"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0dc220e9bbbd30ef000b768abdc95510d9c2cf1977bea1cfd775bf075ee2f8c8"
 dependencies = [
  "day-core",
  "day-pieces",
@@ -912,7 +960,9 @@ dependencies = [
 
 [[package]]
 name = "day-piece-text-editor"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1437c5d261009257959196da1bc7cb9eaa70769b05c4c595392415b41d698bc3"
 dependencies = [
  "cc",
  "day-core",
@@ -942,7 +992,9 @@ dependencies = [
 
 [[package]]
 name = "day-piece-webdav-settings"
-version = "0.3.1"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7aee4a72a386aedae4767fbbda1ae9681ebe30552b192de5f0218fc3c0f8b454"
 dependencies = [
  "day-app",
  "day-piece-settings",
@@ -952,6 +1004,8 @@ dependencies = [
 [[package]]
 name = "day-piece-webview"
 version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c37c872ec1bcce236cb4f0a96f1bd1ce580ebf6d98541db77c069692e76cf355"
 dependencies = [
  "block2",
  "cc",
@@ -993,7 +1047,9 @@ dependencies = [
 
 [[package]]
 name = "day-pieces"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "864046f32dcace024f94f391e3889358314454e3c9a4b31fe3addc5bc289565d"
 dependencies = [
  "day-core",
  "day-geometry",
@@ -1011,7 +1067,9 @@ dependencies = [
 
 [[package]]
 name = "day-platform-android"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3eee13f2d8f9f050b84938e4d6ed96200b0461975bf4f57d80f9b65fade3c75a"
 dependencies = [
  "day-macros",
  "day-process",
@@ -1022,11 +1080,15 @@ dependencies = [
 
 [[package]]
 name = "day-platform-linux"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7eb2aa071cde4fe13b2019818696042ee044f8fe3e67ad896141378e65d88333"
 
 [[package]]
 name = "day-platform-macos"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc24085ebe984c64d50444251e7322d1a08212eedc1c21d7cf376079391e97de"
 dependencies = [
  "day-core",
  "day-reactive",
@@ -1038,14 +1100,18 @@ dependencies = [
 
 [[package]]
 name = "day-platform-windows"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47327b2788fb67a8ba538ba5f5b19f361b7b9e3a5b4ec6c0fb361112df8a4ef4"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "day-process"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3af62d77423d62755b02a61df6795a4cf16cdba0e121a9c5557991d408c535e8"
 dependencies = [
  "linkme",
  "log",
@@ -1053,7 +1119,9 @@ dependencies = [
 
 [[package]]
 name = "day-reactive"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31ebbc508d98dd49abc01de0185e656fa48ac51166b855f8f8a85efcbcd9225c"
 dependencies = [
  "log",
  "slotmap",
@@ -1061,7 +1129,9 @@ dependencies = [
 
 [[package]]
 name = "day-script"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4947d25a9d6d4b509187e6af174e33986551f357254bc10659e8543f90f4750d"
 dependencies = [
  "day-core",
  "day-localization-ui",
@@ -1075,7 +1145,9 @@ dependencies = [
 
 [[package]]
 name = "day-script-protocol"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fdaae26c653acd8ae39fa246c3b7bd46a9d91d08c1361ad3e0db6fdbb92db74f"
 dependencies = [
  "serde",
  "serde_json",
@@ -1084,11 +1156,14 @@ dependencies = [
 
 [[package]]
 name = "day-spec"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e809fae459859fc9e625c7c62af18f7103d50b383c54620cbc3b9333b980c1c"
 dependencies = [
  "day-fonts",
  "day-geometry",
  "day-process",
+ "libc",
  "log",
  "memmap2",
 ]
@@ -1096,6 +1171,8 @@ dependencies = [
 [[package]]
 name = "day-sqlite-worker"
 version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46b665359c5442c0bea8ca03510672a37627d5fa30827e73363f467b6bdf8c5d"
 dependencies = [
  "cc",
  "log",
@@ -1103,7 +1180,9 @@ dependencies = [
 
 [[package]]
 name = "day-sync"
-version = "0.3.1"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f1fbe8e08ab636c4accc14dbed0a5cead91ccc229e7ef315b695037205913cb1"
 dependencies = [
  "day-model",
  "day-persistence",
@@ -1117,7 +1196,9 @@ dependencies = [
 
 [[package]]
 name = "day-sync-webdav"
-version = "0.3.1"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2dff7aa459a21bb64a95c74b855e6d71d9b71dfc2234c4fbe168f8956ab7d3a3"
 dependencies = [
  "day-sync",
  "day-webdav",
@@ -1128,11 +1209,15 @@ dependencies = [
 
 [[package]]
 name = "day-toolchain"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20c3073af1c8c4f942566de82078251f37da3c763fbe52fc7f0dd27710347e44"
 
 [[package]]
 name = "day-toolkit-appkit"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4d32905c2f005787f594a9c7bad79d8fff96532181ca3f1c556758cac061f35"
 dependencies = [
  "block2",
  "cc",
@@ -1156,7 +1241,9 @@ dependencies = [
 
 [[package]]
 name = "day-toolkit-arkui"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a9b710ddb7109bebd273bf4b52714492a6a39369b9e0acb313adac7882e0c11"
 dependencies = [
  "day-bridge",
  "day-build",
@@ -1175,7 +1262,9 @@ dependencies = [
 
 [[package]]
 name = "day-toolkit-dom"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bad31fc4e381928a9416c063f723e02fd6c8528e2636e7c22fd5ebb59f620179"
 dependencies = [
  "day-core",
  "day-geometry",
@@ -1189,7 +1278,9 @@ dependencies = [
 
 [[package]]
 name = "day-toolkit-gtk"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd01c2336261d88b0c81b8b93758a190462ae5b83c60ec7fd031b8a5fabd4f5f"
 dependencies = [
  "cairo-rs",
  "day-core",
@@ -1212,7 +1303,9 @@ dependencies = [
 
 [[package]]
 name = "day-toolkit-material"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ccfde7aeda31c99dfcdb072dec728ccb62b311e0fb077ae6d5fbea83193f497f"
 dependencies = [
  "day-core",
  "day-platform-android",
@@ -1226,7 +1319,9 @@ dependencies = [
 
 [[package]]
 name = "day-toolkit-qt"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c96e9717bac61c18e7752817748adde74a62d822b9ed335223ef0691e6315ab"
 dependencies = [
  "day-core",
  "day-platform-linux",
@@ -1240,14 +1335,18 @@ dependencies = [
 
 [[package]]
 name = "day-toolkit-qt-sys"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6116b939b59f118879a4b26033d6c8e888d4679b6db3691490c22d8b4df7d203"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "day-toolkit-uikit"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ae710661efaa7f10c34ee31099f99e2cdd327f4ec603ac68d4a98ee843aceb4b"
 dependencies = [
  "block2",
  "cc",
@@ -1268,7 +1367,9 @@ dependencies = [
 
 [[package]]
 name = "day-toolkit-winui"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bfad0cedc0205d1f6714642a22d65896bb984593b28c2d2fa4a5a34bd4b75c45"
 dependencies = [
  "day-core",
  "day-localization",
@@ -1282,7 +1383,9 @@ dependencies = [
 
 [[package]]
 name = "day-toolkit-xaml-sys"
-version = "0.7.12"
+version = "0.7.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f9646abce6f8f6b43c25b03a8e56384a9273db0f7cd878c669d09604f58f1d5"
 dependencies = [
  "cc",
  "day-toolchain",
@@ -1290,11 +1393,14 @@ dependencies = [
 
 [[package]]
 name = "day-webdav"
-version = "0.3.1"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16a58510ce70d5e73114404a1e9abc359b98b72805800f969bf5f3c4cafdfb12"
 dependencies = [
  "atomic-waker",
  "day-async",
  "day-part-http",
+ "getrandom 0.3.4",
  "httpdate",
  "percent-encoding",
  "roxmltree",
@@ -1547,7 +1653,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1663,6 +1769,7 @@ dependencies = [
  "day-build",
  "day-core",
  "day-part-http",
+ "day-piece-appfair",
  "day-piece-charts",
  "day-piece-settings",
  "day-piece-webdav-settings",
@@ -1914,13 +2021,25 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "r-efi 5.3.0",
+ "wasip2",
+]
+
+[[package]]
+name = "getrandom"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
 dependencies = [
  "cfg-if",
  "libc",
- "r-efi",
+ "r-efi 6.0.0",
  "rand_core 0.10.1",
 ]
 
@@ -1961,7 +2080,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4070,6 +4189,12 @@ dependencies = [
 
 [[package]]
 name = "r-efi"
+version = "5.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
+
+[[package]]
+name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
@@ -4269,7 +4394,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4325,7 +4450,7 @@ dependencies = [
  "security-framework 3.7.0",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4640,7 +4765,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4794,7 +4919,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5084,7 +5209,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5224,6 +5349,15 @@ name = "wasi"
 version = "0.11.1+wasi-snapshot-preview1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
+
+[[package]]
+name = "wasip2"
+version = "1.0.4+wasi-0.2.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
+dependencies = [
+ "wit-bindgen",
+]
 
 [[package]]
 name = "wasm-bindgen"
@@ -5379,7 +5513,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5667,6 +5801,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "wit-bindgen"
+version = "0.57.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
 name = "write16"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5946,135 +6086,3 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
-
-[[patch.unused]]
-name = "alacritty_terminal"
-version = "0.26.0"
-
-[[patch.unused]]
-name = "day-cli"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-console"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "day-part-auth"
-version = "0.1.2"
-
-[[patch.unused]]
-name = "day-part-biometrics"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-part-device"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-part-downloads"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-part-filesystem"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-part-haptics"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-part-keychain"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-part-local-notify"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-part-location"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-part-permissions"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-part-sensors"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-part-sound"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-part-speech"
-version = "0.5.1"
-
-[[patch.unused]]
-name = "day-part-wakelock"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-part-zeroconf"
-version = "0.1.1"
-
-[[patch.unused]]
-name = "day-piece-camera"
-version = "0.1.2"
-
-[[patch.unused]]
-name = "day-piece-charts-gallery"
-version = "0.1.2"
-
-[[patch.unused]]
-name = "day-piece-crash-reporter"
-version = "0.2.1"
-
-[[patch.unused]]
-name = "day-piece-lottie"
-version = "0.5.4"
-
-[[patch.unused]]
-name = "day-piece-lottie-gallery"
-version = "0.1.2"
-
-[[patch.unused]]
-name = "day-piece-map"
-version = "0.3.2"
-
-[[patch.unused]]
-name = "day-piece-media"
-version = "0.4.7"
-
-[[patch.unused]]
-name = "day-piece-self-update"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "day-piece-webview-servo"
-version = "0.4.3"
-
-[[patch.unused]]
-name = "day-self-update-core"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "day-selfupdate-tools"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "day-tweak-button-bezel"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-tweak-slider-tick-marks"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-tweak-tree-style"
-version = "0.7.12"
-
-[[patch.unused]]
-name = "day-vector"
-version = "0.7.12"

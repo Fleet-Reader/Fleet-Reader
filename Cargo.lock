@@ -1003,9 +1003,9 @@ dependencies = [
 
 [[package]]
 name = "day-piece-webview"
-version = "0.5.3"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c37c872ec1bcce236cb4f0a96f1bd1ce580ebf6d98541db77c069692e76cf355"
+checksum = "4bda0f80f04ede2fad262e3ae1bced468077386dd39dc96d45f1d99aeb4e4f49"
 dependencies = [
  "block2",
  "cc",
@@ -1013,6 +1013,7 @@ dependencies = [
  "day-bridge",
  "day-build",
  "day-core",
+ "day-localization-ui",
  "day-pieces",
  "day-platform-android",
  "day-reactive",

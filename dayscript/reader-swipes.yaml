@@ -11,15 +11,24 @@ flow:
   - web_eval:
       id: reader_web
       only_on: [ios-uikit, android-material, harmony-arkui]
-      script: 'window.pagerRetention = "first-document"; document.getElementById("reader-title").textContent'
+      timeout_secs: 30
+      script: 'document.getElementById("reader-title")?.textContent'
       text: How monarch butterflies find their way to Mexico
+  - web_eval:
+      id: reader_web
+      only_on: [ios-uikit, android-material, harmony-arkui]
+      script: 'window.pagerRetention = "first-document"'
+      text: first-document
   - select: { id: reader_pager, index: 1, only_on: [ios-uikit, android-material, harmony-arkui] }
-  - pause: { secs: 1, only_on: [ios-uikit, android-material, harmony-arkui] }
-  - web_eval: { id: reader_web, script: 'document.getElementById("reader-title").textContent', text: "What a honeybee's dance tells the hive", only_on: [ios-uikit, android-material, harmony-arkui] }
+  - web_eval:
+      id: reader_web
+      only_on: [ios-uikit, android-material, harmony-arkui]
+      timeout_secs: 30
+      script: 'document.getElementById("reader-title")?.textContent'
+      text: What a honeybee's dance tells the hive
   - assert_route: { route: 'feed:5756297993796914528', only_on: [ios-uikit, android-material, harmony-arkui] }
   - screenshot: { name: reader-pager-next, only_on: [ios-uikit, android-material, harmony-arkui] }
   - select: { id: reader_pager, index: 0, only_on: [ios-uikit, android-material, harmony-arkui] }
-  - pause: { secs: 1, only_on: [ios-uikit, android-material, harmony-arkui] }
-  - web_eval: { id: reader_web, script: window.pagerRetention, text: first-document, only_on: [ios-uikit, android-material, harmony-arkui] }
+  - web_eval: { id: reader_web, script: window.pagerRetention, text: first-document, timeout_secs: 30, only_on: [ios-uikit, android-material, harmony-arkui] }
   - screenshot: { name: reader-pager-previous, only_on: [ios-uikit, android-material, harmony-arkui] }
   - nav_back: { only_on: [ios-uikit, android-material, harmony-arkui] }

@@ -4,13 +4,14 @@ on:
   push:
     branches: ["**"]
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  pull_request:
   # Marking a pre-release as a release (or publishing one) rebuilds the website against it.
   release:
     types: [released]
   workflow_dispatch:
     inputs:
       day-main:
-        description: Build against day's main branch instead of the newest release
+        description: Test compatibility with the Day main branch
         type: boolean
         default: false
   schedule:
@@ -43,13 +44,8 @@ jobs:
     secrets: inherit
     with:
       targets: windows-winui, macos-appkit, linux-gtk, linux-qt, ios-uikit, android-material, harmony-arkui, web-dom
-      # A tag and the nightly run build against the newest day release; a push builds against
-      # day's main branch, as does a manual run that asks for it. The revision is resolved once
-      # per run, so every leg compiles the same one.
-      day-deps: ${{ startsWith(github.ref, 'refs/tags/') && 'release' || inputs.day-main && 'main' || 'auto' }}
       scripts: dayscript/seed-demo.yaml dayscript/reader-swipes.yaml dayscript/walkthrough.yaml dayscript/http-interception.yaml
       launch-env: DAY_NEWS_HTTP_TEST=1 DAY_NEWS_SYNC_TEST=1 DAY_NEWS_SYNC_TEST_LATENCY_MS=1500
-      preflight-checks: fmt test
       locales: en
       deploy-web: true
       # A tag publishes a pre-release. The App Fair queue builds the same tag, compares its

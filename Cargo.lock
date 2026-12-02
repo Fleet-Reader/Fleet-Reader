@@ -871,9 +871,9 @@ checksum = "2c8cb46437df8eb9edca8a702ae0f24b0fb55a17104d7b80b8d80b5e1bbbff3e"
 
 [[package]]
 name = "day-piece-appfair"
-version = "0.1.0"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fe9dc1c3908809157d1218d2324cc742c0f35e6e03742e3ad72da0900bd7144"
+checksum = "0fabc5d55c80ca41638c7053454e31aac417d614ccbe0f943c33d797ad1bc23e"
 dependencies = [
  "day-app",
  "day-build",

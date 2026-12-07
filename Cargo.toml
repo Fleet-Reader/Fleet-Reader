@@ -37,7 +37,6 @@ name = "dayapp"
 crate-type = ["rlib"]
 
 [dependencies]
-day-piece-charts = "0.*"
 day-core = "0.*"
 day-spec = "0.*"
 serde_json = "1"

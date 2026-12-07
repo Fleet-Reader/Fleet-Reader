@@ -942,20 +942,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "day-piece-charts"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "87122ee2456b61b6fcda81409d1f95809b972dd2c14d13c2ecf1ac54349d7507"
-dependencies = [
- "day-core",
- "day-geometry",
- "day-localization",
- "day-pieces",
- "day-reactive",
- "day-spec",
-]
-
-[[package]]
 name = "day-piece-settings"
 version = "0.7.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1838,7 +1824,6 @@ dependencies = [
  "day-part-local-notify",
  "day-part-permissions",
  "day-piece-appfair",
- "day-piece-charts",
  "day-piece-settings",
  "day-piece-webdav-settings",
  "day-piece-webview",

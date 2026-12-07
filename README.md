@@ -19,7 +19,7 @@ subscription to see its articles, then tap an article to read it.
 - Bring your subscriptions from another reader, or take them with you, using OPML import and export.
 
 Fleet Reader fetches feeds directly from the sites you follow and stores your library on your device.
-You can read without an account. Under **Settings → WebDAV Sync**, you can use experimental sync to share subscriptions, read
+You can read without an account. Under **Settings → Sync**, you can use experimental sync to share subscriptions, read
 status, and stars across devices through a server you choose.
 
 Fleet Reader runs on Mac, Windows, Linux, iPhone, iPad, Android, HarmonyOS, and the web.
@@ -61,13 +61,27 @@ wake and uses each publisher’s history to decide which subscriptions are due. 
 the actual wake time. Each device remembers the feeds it attempted, including interrupted requests.
 The next wake prioritizes overdue feeds that have waited their turn and honors publisher retry times.
 
+During a mobile wake, a due WebDAV sync gets the first opportunity to exchange read and unread
+changes. Fleet Reader updates the badge after that pass, then selects due feeds from the updated
+subscription list and fetches up to four at once. It updates the badge again if the count changes.
+A skipped or failed sync gives the remaining time to publishers. If WebDAV uses the full
+23-second work budget, publisher checks wait until another opportunity. Foreground sync handles
+remote cleanup. Each device obtains new articles directly from their publishers.
+
 The unread app icon badge is enabled by default. Change it under **Settings → Articles**, or tap
 the info button in a feed and turn off that feed’s contribution. Android uses a silent
 notification to carry the count. The launcher determines whether it displays a number or a dot.
 
-Open **Settings → Activity Log** to see recent foreground and background fetches, WebDAV syncs,
-and scheduling errors. The log stores up to 1,000 entries on the device and can be filtered or
-copied. On iOS, open Fleet Reader once while unlocked after upgrading so it can update the
+Open **Settings → Sync → Activity Log** to see recent feed refreshes, WebDAV syncs and
+scheduling errors. Each new WebDAV transfer shows its duration and object payload bytes sent and
+received. Completed passes also show the number of sync records uploaded and downloaded.
+Select a color-coded entry to inspect its details. The log keeps up to 1,000 entries on this device and supports filtering and copying.
+
+**Automatic sync interval** defaults to 15 minutes on each device. Choose 1, 5, 15, 30 or 60
+minutes in Sync settings. Feed refreshes, local edits and background wakes share this
+interval and respect longer server retry delays. **Sync Now** starts a pass immediately.
+
+On iOS, open Fleet Reader once while unlocked after upgrading so it can update the
 Keychain protection for an existing WebDAV password. After a restart, unlock the device once
 before expecting authenticated background sync.
 

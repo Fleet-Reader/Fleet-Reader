@@ -81,3 +81,53 @@ fn cold_refresh_imports_logs_and_updates_the_badge() {
         1
     );
 }
+
+#[test]
+fn existing_activity_gains_metrics_and_preserves_unknown_counts() {
+    // A previous release's synthetic journal is upgraded in a device-local subprocess.
+    const CHILD: &str = "FLEET_ACTIVITY_METRICS_FIXTURE";
+    let Some(dir) = std::env::var_os(CHILD) else {
+        let dir = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "existing_activity_gains_metrics_and_preserves_unknown_counts",
+            ])
+            .env(CHILD, dir.path())
+            .env("DAY_DATA_DIR", dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    };
+    let file = std::path::PathBuf::from(dir).join("activity.sqlite");
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch("CREATE TABLE activity(id INTEGER PRIMARY KEY, time INTEGER NOT NULL, operation TEXT NOT NULL,
+        source TEXT NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL);
+        INSERT INTO activity VALUES(1,1,'sync','','completed','');").unwrap();
+    let transfer = activity::SyncMetrics {
+        elapsed_ms: 120,
+        sent_bytes: 81,
+        received_bytes: 34,
+        uploaded: Some(2),
+        downloaded: Some(0),
+    };
+    activity::record_sync("sync", "completed", "", &transfer);
+    let partial = activity::SyncMetrics {
+        elapsed_ms: 70,
+        received_bytes: 8,
+        ..Default::default()
+    };
+    activity::record_sync("sync", "error", "sync.store", &partial);
+    let log = activity::recent(false).unwrap();
+    assert_eq!(log.len(), 3);
+    assert_eq!(log[0].metrics.as_ref(), Some(&partial));
+    assert_eq!(log[1].metrics.as_ref(), Some(&transfer));
+    assert_eq!(log[2].metrics, None);
+    assert_eq!(activity::recent(true).unwrap(), [log[0].clone()]);
+    db.execute("DELETE FROM activity", []).unwrap();
+    let remaining: i64 = db
+        .query_row("SELECT count(*) FROM sync_metrics", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(remaining, 0);
+}

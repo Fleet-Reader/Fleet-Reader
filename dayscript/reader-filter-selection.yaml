@@ -54,4 +54,11 @@ flow:
   - pause: { secs: 1 }
   - assert_visible: { id: reader_web }
   - screenshot: reader-after-next-unread
+  # An explicit visit to the caught-up publisher must preserve the saved sidebar filter.
+  - toolbar: { item: feed_overview, only_on: [macos-appkit] }
+  - assert_route: { route: 'feed:5756297993796914528', only_on: [macos-appkit] }
+  - assert_text: { id: dashboard_title, text: Field Notes, only_on: [macos-appkit] }
+  - navigate: { route: settings/feeds, only_on: [macos-appkit] }
+  - assert_value: { id: unread_feeds_only_setting, value: true, only_on: [macos-appkit] }
+  - close_window: { window: day.preferences, only_on: [macos-appkit] }
   - toolbar: { item: unread_feeds_only, on: false }

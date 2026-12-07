@@ -238,7 +238,7 @@ pub(crate) fn unread_feeds_only() -> Command {
         crate::feed_list::toggle,
     )
     .image(res::vectors::unread_feeds_only)
-    .checked(|| crate::feed_list::FeedList::app().unread_only.get())
+    .checked(|| crate::settings::UNREAD_FEEDS_ONLY.get())
 }
 
 pub(crate) fn full_content_shortcut() -> Shortcut {

@@ -2,6 +2,7 @@
 use super::*;
 use daynews_db::background::FeedAttempt;
 use futures_util::stream::StreamExt;
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -36,34 +37,42 @@ pub fn background_refresh(
     crate::activity::record("background", "", "started", "");
     let cancelled = &cancelled;
     let work = webdav::background_session(|worker, replica| async move {
-        let poll = poll_feeds(worker.clone(), fixed_seconds);
+        let last_badge = Cell::new(None);
+        let publish_badge = async || {
+            let counts = worker
+                .read(|c| {
+                    Db {
+                        container: c.clone(),
+                    }
+                    .subscribed_unread()
+                })
+                .await?;
+            let count = crate::badge::count(counts);
+            if last_badge.replace(Some(count)) != Some(count) {
+                badge(count);
+            }
+            Ok::<_, DbError>(())
+        };
         let sync = async {
-            if let Some(replica) = replica {
-                webdav::background_sync(replica, false).await
-            } else {
-                Ok(())
+            match replica {
+                Some(replica) => webdav::background_sync(replica, false).await,
+                None => Ok(false),
             }
         };
-        let completed = futures_lite::future::race(
-            async {
-                let (poll, sync) = futures_lite::future::zip(poll, sync).await;
-                Some(poll.and(sync))
-            },
+        let completed = futures_lite::future::or(
             async {
                 until(deadline, cancelled).await;
                 None
             },
+            sync_then_fetch(
+                sync,
+                publish_badge(),
+                poll_feeds(worker.clone(), fixed_seconds),
+                || cancelled() || Instant::now() >= deadline,
+            ),
         )
         .await;
-        let counts = worker
-            .read(|c| {
-                Db {
-                    container: c.clone(),
-                }
-                .subscribed_unread()
-            })
-            .await?;
-        badge(crate::badge::count(counts));
+        publish_badge().await?;
         Ok(completed)
     });
     // A cold launch can also wait for a database migration, the foreground session, or its
@@ -88,11 +97,30 @@ pub fn background_refresh(
     }
 }
 
+/// Select publishers only after WebDAV has had its turn. A transport error still leaves
+/// time for independent feed checks, but remains a failure of the overall refresh.
+async fn sync_then_fetch(
+    sync: impl Future<Output = Result<bool, DbError>>,
+    badge: impl Future<Output = Result<(), DbError>>,
+    feeds: impl Future<Output = Result<(), DbError>>,
+    expired: impl Fn() -> bool,
+) -> Option<Result<(), DbError>> {
+    let sync = match sync.await {
+        Ok(true) => badge.await,
+        Ok(false) => Ok(()),
+        Err(error) => Err(error),
+    };
+    if expired() {
+        return None;
+    }
+    Some(sync.and(feeds.await))
+}
+
 /// Flush a foreground actor's durable outbox while UIKit briefly extends its lifetime.
 pub fn background_sync_pending(cancelled: impl Fn() -> bool) -> BackgroundResult {
     let work = async {
         if let Some(replica) = webdav::pending_replica().await {
-            webdav::background_sync(replica, true).await
+            webdav::background_sync(replica, true).await.map(|_| ())
         } else {
             Ok(())
         }
@@ -193,4 +221,83 @@ async fn fetch(
     }
     crate::activity::record("background_fetch", &title, outcome, &detail);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_lite::future::{block_on, poll_once, ready};
+    use std::pin::pin;
+
+    #[test]
+    fn pending_sync_blocks_feeds_then_publishes_the_badge_before_fetching() {
+        block_on(async {
+            let (finish_sync, waiting) = day_async::oneshot();
+            let events = RefCell::new(Vec::new());
+            let mut run = pin!(sync_then_fetch(
+                async {
+                    events.borrow_mut().push("sync started");
+                    waiting.await.unwrap();
+                    events.borrow_mut().push("read flags applied");
+                    Ok(true)
+                },
+                async {
+                    events.borrow_mut().push("badge");
+                    Ok(())
+                },
+                async {
+                    events.borrow_mut().push("publisher");
+                    Ok(())
+                },
+                || false,
+            ));
+            assert!(poll_once(run.as_mut()).await.is_none());
+            assert_eq!(*events.borrow(), ["sync started"]);
+            finish_sync.send(());
+            run.await.unwrap().unwrap();
+            assert_eq!(
+                *events.borrow(),
+                ["sync started", "read flags applied", "badge", "publisher"]
+            );
+        });
+    }
+
+    #[test]
+    fn skipped_or_failed_sync_releases_feeds_and_preserves_the_outcome() {
+        for fail in [false, true] {
+            let sync = if fail {
+                Err(DbError::driver("synthetic failure"))
+            } else {
+                Ok(false)
+            };
+            let fetched = Cell::new(false);
+            let result = block_on(sync_then_fetch(
+                ready(sync),
+                async { panic!("no completed sync to publish") },
+                async {
+                    fetched.set(true);
+                    Ok(())
+                },
+                || false,
+            ));
+            assert!(fetched.get());
+            assert_eq!(result.unwrap().is_err(), fail);
+        }
+    }
+
+    #[test]
+    fn expiry_between_phases_leaves_publishers_for_a_later_wake() {
+        let badge_published = Cell::new(false);
+        let result = block_on(sync_then_fetch(
+            ready(Ok(true)),
+            async {
+                badge_published.set(true);
+                Ok(())
+            },
+            async { panic!("publisher started after expiry") },
+            || badge_published.get(),
+        ));
+        assert!(badge_published.get());
+        assert!(result.is_none());
+    }
 }

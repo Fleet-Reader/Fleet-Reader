@@ -28,6 +28,8 @@ const PRIVACY: &str = "https://appfair.org/privacy/";
 // Articles
 // ---------------------------------------------------------------------------------------------
 
+/// Show only subscriptions with unread articles in the sidebar.
+pub static UNREAD_FEEDS_ONLY: Pref<bool> = Pref::new("news.feeds.unread_only", || false);
 /// Whether the timeline shows a heading per feed (the Feed menu toggles it too).
 pub static GROUP_BY_FEED: Pref<bool> = Pref::new("news.articles.group_by_feed", || true);
 /// How the overview's word cloud sets its words: `"2d"`, across and up (the default), or
@@ -142,11 +144,11 @@ pub fn install() -> Prefs {
         .group(reader_group())
         .group(browser_group())
         .group(feeds_group(pruned));
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(feature = "experimental-webdav")))]
     let prefs = prefs.group(
         Group::new("activity", res::str::activity_log())
             .icon(Symbol::History)
-            .custom(crate::activity::page),
+            .section(Section::new().row(crate::activity::button_row())),
     );
     #[cfg(all(feature = "experimental-webdav", not(target_arch = "wasm32")))]
     let prefs = prefs.group(crate::webdav_accounts::group());
@@ -458,6 +460,12 @@ fn feeds_group(pruned: Signal<usize>) -> Group {
     });
     Group::new("feeds", res::str::settings_feeds())
         .icon(Symbol::Refresh)
+        .section(
+            Section::new().row(
+                rows::toggle(&UNREAD_FEEDS_ONLY, res::str::show_unread_feeds_only())
+                    .id(day::id!(unread_feeds_only_setting)),
+            ),
+        )
         .section(
             Section::new()
                 .title(res::str::settings_collections())

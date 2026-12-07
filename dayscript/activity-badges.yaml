@@ -10,11 +10,9 @@ flow:
   - wait_for: { id: article_row:0, only_on: [ios-uikit, android-material] }
   - screenshot: { name: timeline-feed-info, only_on: [ios-uikit, android-material] }
   - toolbar: { item: timeline_feed_info, only_on: [ios-uikit, android-material] }
-  # Desktop and web select the stable publisher entry in the library overview.
-  - navigate: { route: all, skip_on: [ios-uikit, android-material] }
+  # Desktop and web open the same feed from its sidebar route.
+  - navigate: { route: 'feed:9105033381806695217', skip_on: [ios-uikit, android-material] }
   - toolbar: { item: feed_overview, skip_on: [ios-uikit, android-material] }
-  - wait_for: { id: dashboard_publisher_chart, skip_on: [ios-uikit, android-material] }
-  - tap: { id: dashboard_publisher:9105033381806695217, skip_on: [ios-uikit, android-material] }
   - wait_for: { id: feed_include_badge }
   - assert_text: { id: dashboard_title, text: Kitchen Science }
   - assert_value: { id: feed_include_badge, value: true }
@@ -36,16 +34,21 @@ flow:
   - toggle: { id: badge_setting, value: false }
   - assert_value: { id: badge_setting, value: false }
   - toggle: { id: badge_setting, value: true }
-  - navigate: { route: settings/activity, only_on: [macos-appkit] }
+  - navigate: { route: settings/accounts, only_on: [macos-appkit] }
   - nav_back: { only_on: [ios-uikit, android-material] }
-  - tap: { id: prefs_group:activity, only_on: [ios-uikit, android-material] }
+  - tap: { id: prefs_group:accounts, only_on: [ios-uikit, android-material] }
+  - tap: { id: dav_activity, skip_on: [web-dom] }
   - wait_for: { id: activity_list, skip_on: [web-dom] }
   - assert_visible: { id: activity_copy, skip_on: [web-dom] }
   - assert_visible: { id: activity_errors, skip_on: [web-dom] }
+  - select: { id: activity_list, index: 0, only_on: [macos-appkit] }
+  - wait_for: { id: activity_detail, only_on: [macos-appkit] }
   - pause: { secs: 1, skip_on: [web-dom] }
-  - screenshot: { name: activity-log, window: day.preferences, only_on: [macos-appkit] }
+  - screenshot: { name: activity-log, window: webdav.activity, only_on: [macos-appkit] }
   - screenshot: { name: activity-log, only_on: [ios-uikit, android-material] }
   - toggle: { id: activity_errors, value: true, skip_on: [web-dom] }
   - assert_value: { id: activity_errors, value: true, skip_on: [web-dom] }
+  - close_window: { window: webdav.activity, only_on: [macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui] }
+  - toolbar: { item: activity_done, only_on: [ios-uikit, android-material, harmony-arkui] }
   - close_window: { window: day.preferences, skip_on: [web-dom] }
   - navigate: { route: all, only_on: [web-dom] }

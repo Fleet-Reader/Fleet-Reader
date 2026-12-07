@@ -1514,6 +1514,7 @@ pub fn watch_dashboard(
     Effect::new(move || {
         let scope = scope.get();
         let _ = local_day.get();
+        output.set_if_changed(None);
         if !st.ready.get() {
             return;
         }
@@ -1551,6 +1552,59 @@ pub fn watch_dashboard(
     });
 }
 
+/// Track availability only while a cloud filter is active. Replacing the selection,
+/// scope or vocabulary invalidates the previous answer.
+pub fn watch_cloud_matches(
+    scope: Signal<Scope>,
+    day: Signal<i64>,
+    words: Signal<Option<Vec<daynews_db::dashboard::CloudWord>>>,
+    output: Signal<Option<daynews_db::dashboard::CloudMatches>>,
+) {
+    let filter = scene().search;
+    let state = state();
+    Effect::new(move || {
+        let selected = filter.with(|f| f.selected_words().to_vec());
+        output.set_if_changed(None);
+        if selected.is_empty() || !state.loaded.get() {
+            return;
+        }
+        let Some(candidates) = words.get() else {
+            return;
+        };
+        let scope = scope.get();
+        day.track();
+        let Some(worker) = worker() else {
+            return;
+        };
+        scoped_task(async move {
+            let projection = worker
+                .observe(move |container| {
+                    Db {
+                        container: container.clone(),
+                    }
+                    .cloud_matches(
+                        scope,
+                        daynews_time::now_unix(),
+                        &selected,
+                        &candidates,
+                    )
+                })
+                .await;
+            match projection {
+                Ok(mut observed) => {
+                    while let Some(snapshot) = observed.next().await {
+                        match snapshot {
+                            Ok(snapshot) => output.set_if_changed(Some(snapshot.value)),
+                            Err(error) => report(error),
+                        }
+                    }
+                }
+                Err(error) => report(error),
+            }
+        });
+    });
+}
+
 /// How many words the dashboard's word cloud draws at most.
 pub const CLOUD_WORDS: usize = 90;
 
@@ -1564,36 +1618,29 @@ fn reader_language() -> String {
         .to_ascii_lowercase()
 }
 
-/// Word clouds already counted, newest last, by what they were counted for: the scope, the
-/// local day, the number of stored articles and the stopword fallback language. An overview
-/// built again (a search changes the list's selection, the reader closes) shows its cloud at
-/// once rather than queueing the count again in front of the list's own query.
-type CloudKey = (Scope, i64, i64, String);
+// Keep recently counted memberships across rebuilt reader panes.
 thread_local! {
-    static CLOUDS: RefCell<Vec<(CloudKey, Vec<daynews_db::dashboard::CloudWord>)>> =
+    static CLOUDS: RefCell<Vec<(crate::CloudKey, Vec<daynews_db::dashboard::CloudWord>)>> =
         const { RefCell::new(Vec::new()) };
 }
 const CLOUD_CACHE: usize = 12;
 
-/// The dashboard's word cloud for `scope`, read off the search index on the worker
-/// (`Db::word_cloud`). It follows the scope, the day and the number of stored articles, but not
-/// read marks: a cloud is the gist of the articles, and recounting it on every article read
-/// would be work no reader could see.
+/// Word cloud for the same article snapshot as the overview metrics.
 pub fn watch_word_cloud(
-    scope: Signal<Scope>,
-    local_day: Signal<i64>,
+    data: Signal<Option<daynews_db::dashboard::Dashboard>>,
     output: Signal<Option<Vec<daynews_db::dashboard::CloudWord>>>,
 ) {
-    let st = store();
-    let totals = state();
+    let members = crate::cloud_members(data);
     Effect::new(move || {
-        let scope = scope.get();
-        let key = (
-            scope,
-            local_day.get(),
-            totals.total_articles.get(),
-            reader_language(),
-        );
+        let Some(ids) = members.get() else {
+            output.set_if_changed(None);
+            return;
+        };
+        if ids.is_empty() {
+            output.set_if_changed(Some(Vec::new()));
+            return;
+        }
+        let key = (ids.clone(), reader_language());
         if let Some(words) = CLOUDS.with(|c| {
             c.borrow()
                 .iter()
@@ -1603,10 +1650,8 @@ pub fn watch_word_cloud(
             output.set_if_changed(Some(words));
             return;
         }
-        let fallback = key.3.clone();
-        if !st.ready.get() {
-            return;
-        }
+        output.set_if_changed(None);
+        let fallback = key.1.clone();
         let Some(worker) = worker() else {
             return;
         };
@@ -1616,12 +1661,7 @@ pub fn watch_word_cloud(
                     Db {
                         container: db.clone(),
                     }
-                    .word_cloud(
-                        scope,
-                        daynews_time::now_unix(),
-                        CLOUD_WORDS,
-                        &fallback,
-                    )
+                    .word_cloud_for_articles(&ids, CLOUD_WORDS, &fallback)
                 })
                 .await;
             match words {

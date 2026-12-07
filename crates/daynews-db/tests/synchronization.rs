@@ -999,13 +999,14 @@ fn lookback_updates_content_without_erasing_local_read_star_or_tags() {
     assert!(article.is_read().peek());
     assert!(article.is_starred().peek());
     assert!(article.tags().contains(tag));
+    let body = a.db.container.get::<ArticleBody>(id).unwrap();
     assert_eq!(
-        a.db.container
-            .get::<ArticleBody>(id)
-            .unwrap()
-            .content_html()
-            .peek(),
+        body.content_html().peek(),
         "<p>Corrected synthetic content.</p>"
+    );
+    assert_eq!(
+        body.cloud_words().peek().as_deref(),
+        Some("Corrected synthetic content")
     );
 }
 

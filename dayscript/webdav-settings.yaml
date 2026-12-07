@@ -11,6 +11,8 @@ flow:
   - assert_visible: { id: dav_password }
   - scroll_to: { id: dav_connect }
   - assert_visible: { id: dav_connect }
+  - scroll_to: { id: dav_sync_interval }
+  - assert_visible: { id: dav_sync_interval }
   - scroll_to: { id: dav_advanced }
   - assert_missing: { id: dav_space_id }
   - tap: { id: dav_advanced }

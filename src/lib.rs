@@ -201,22 +201,28 @@ const OPENING_SECTION: &str = "today";
 /// One window's contents. Called again for each File ▸ New Window.
 fn build_shell(prefs: day_piece_settings::Prefs) -> impl Piece {
     // Each window owns its scope, search and selection; the store and badges stay shared.
-    daynews_core::NewsScene::scoped(move |sc| {
+    daynews_core::NewsScene::scoped(move |_| {
         reader_view::ReaderView::scoped(move |_| {
             site_browser::Browser::scoped(move |_| {
-                subscriptions::SubscriptionSheet::scoped(move |_| shell_body(sc, prefs))
+                subscriptions::SubscriptionSheet::scoped(move |_| {
+                    site_browser::FeedSelection::scoped(move |sidebar| shell_body(prefs, sidebar))
+                })
             })
         })
     })
 }
 
-fn shell_body(sc: daynews_core::NewsScene, prefs: day_piece_settings::Prefs) -> impl Piece {
+fn shell_body(
+    prefs: day_piece_settings::Prefs,
+    sidebar: site_browser::FeedSelection,
+) -> impl Piece {
     let st = daynews_core::state();
     // Sidebar rows and toolbar items can be re-derived outside this window's reactive
     // scope. Resolve their scene and register their commands with this window, so closing
     // a transient sheet cannot unregister the actions still installed on its sidebar.
     let menu_scope = day::reactive::Scope::current();
-    let section: Signal<Option<String>> = Signal::new(Some(OPENING_SECTION.into()));
+    let sc = sidebar.scene;
+    let section = sidebar.section;
     bind_sidebar_scope(section, sc);
     // Whether a phone shows an article list rather than the feeds: choosing a section pushes
     // one, Back clears the selection, and an open reader sits on top of one. A phone opens on
@@ -235,7 +241,7 @@ fn shell_body(sc: daynews_core::NewsScene, prefs: day_piece_settings::Prefs) -> 
         },
     );
 
-    let navigation = nav(site_browser::FeedSelection { section, scene: sc })
+    let navigation = nav(sidebar)
         .style(NavStyle::Sidebar)
         .retain_selection_when(move |key: &Option<String>| {
             matches!(key.as_deref().and_then(scope_for_key), Some(Scope::Feed(id))
@@ -320,7 +326,8 @@ fn shell_body(sc: daynews_core::NewsScene, prefs: day_piece_settings::Prefs) -> 
         // feeds, their counts or the collections change. Each section heads its first row.
         .items(nav_items(
             move || {
-                let unread_only = feed_list::FeedList::app().unread_only.get();
+                let unread_only = settings::UNREAD_FEEDS_ONLY.get();
+                let revealed = sidebar.revealed.get();
                 let icons = feed_icons::paths().get();
                 feed_list::current_groups()
                     .into_iter()
@@ -329,7 +336,9 @@ fn shell_body(sc: daynews_core::NewsScene, prefs: day_piece_settings::Prefs) -> 
                         group
                             .feeds
                             .into_iter()
-                            .filter(|feed| feed_list::visible(feed.unread, unread_only))
+                            .filter(|feed| {
+                                !unread_only || feed.unread > 0 || Some(feed.id) == revealed
+                            })
                             .enumerate()
                             .map(|(i, feed)| {
                                 let icon = icons.get(&feed.id).cloned();

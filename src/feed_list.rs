@@ -8,31 +8,9 @@ use crate::theme;
 use day::prelude::*;
 use daynews_core::{FeedRow, FeedSort, FolderRow};
 
-const UNREAD_ONLY_KEY: &str = "news.feeds.unread_only";
-
-#[derive(Clone, Copy)]
-pub struct FeedList {
-    pub unread_only: Signal<bool>,
-}
-
-impl Ambient for FeedList {
-    fn create() -> Self {
-        let unread_only = Signal::new(false);
-        // Restore before any window reads it, and persist every change for the app's
-        // lifetime, including changes made while revealing a subscribed publisher.
-        day::prefs::bind(UNREAD_ONLY_KEY, unread_only);
-        Self { unread_only }
-    }
-}
-
 pub fn toggle() {
-    let state = FeedList::app();
-    let on = !state.unread_only.get_untracked();
-    state.unread_only.set(on);
-}
-
-pub fn visible(unread: i64, unread_only: bool) -> bool {
-    !unread_only || unread > 0
+    let pref = &crate::settings::UNREAD_FEEDS_ONLY;
+    pref.set(!pref.get_untracked());
 }
 
 /// Feed ▸ Group by Feeds: flips the setting; `settings::install` mirrors it into
@@ -53,25 +31,26 @@ mod tests {
     fn unread_filter_survives_process_restart() {
         const CHILD: &str = "DAY_NEWS_TEST_UNREAD_FILTER";
         if let Ok(mode) = std::env::var(CHILD) {
-            let state = FeedList::app();
+            let pref = &crate::settings::UNREAD_FEEDS_ONLY;
             match mode.as_str() {
                 "enable" => {
-                    assert!(!state.unread_only.get_untracked());
+                    assert!(!pref.get_untracked());
                     toggle();
                 }
                 "disable" => {
-                    assert!(state.unread_only.get_untracked());
+                    assert!(pref.get_untracked());
                     toggle();
                 }
-                "enabled" => assert!(state.unread_only.get_untracked()),
-                "disabled" => assert!(!state.unread_only.get_untracked()),
+                "enabled" => assert!(pref.get_untracked()),
+                "disabled" => assert!(!pref.get_untracked()),
                 _ => panic!("unknown synthetic test mode"),
             }
             day::reactive::flush_sync();
             return;
         }
 
-        let preferences = crate::test_prefs::PreferenceTest::new(UNREAD_ONLY_KEY);
+        let preferences =
+            crate::test_prefs::PreferenceTest::new(crate::settings::UNREAD_FEEDS_ONLY.key());
         for mode in ["disabled", "enable", "enabled", "disable", "disabled"] {
             let output = preferences
                 .child("feed_list::tests::unread_filter_survives_process_restart")

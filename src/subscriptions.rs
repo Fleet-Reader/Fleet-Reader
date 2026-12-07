@@ -558,28 +558,22 @@ fn address_key(url: &str) -> String {
 /// This also makes an empty source visible when the unread-only filter was active.
 async fn select_subscribed_feed(feed: u64) {
     let st = daynews_core::state();
-    let scene = daynews_core::scene();
-    scene.set_filter(daynews_db::ArticleFilter::default());
+    let Some(sidebar) = crate::site_browser::FeedSelection::current() else {
+        return;
+    };
+    sidebar
+        .scene
+        .set_filter(daynews_db::ArticleFilter::default());
     let (tx, rx) = day_async::oneshot();
     let sender = std::cell::RefCell::new(Some(tx));
     let ready = day::reactive::Scope::child();
     ready.enter(|| {
         day::reactive::batch(|| {
             day::reactive::Effect::new(move || {
-                if let Some(unread) = st
-                    .feeds
-                    .with(|feeds| feeds.iter().find(|f| f.id == feed).map(|f| f.unread))
+                if st.feeds.with(|feeds| feeds.iter().any(|f| f.id == feed))
+                    && let Some(tx) = sender.borrow_mut().take()
                 {
-                    if unread == 0
-                        && crate::feed_list::FeedList::app()
-                            .unread_only
-                            .get_untracked()
-                    {
-                        crate::feed_list::toggle();
-                    }
-                    if let Some(tx) = sender.borrow_mut().take() {
-                        day::reactive::at_turn_end(move || tx.send(()));
-                    }
+                    day::reactive::at_turn_end(move || tx.send(()));
                 }
             })
         })
@@ -587,8 +581,7 @@ async fn select_subscribed_feed(feed: u64) {
     let visible = rx.await.is_ok();
     ready.dispose();
     if visible {
-        navigate(&format!("feed:{feed}"));
-        daynews_core::select_scope(daynews_db::Scope::Feed(feed));
+        sidebar.select_feed(feed);
     }
 }
 

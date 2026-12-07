@@ -120,7 +120,7 @@ fn full_text_search_matches_title_and_body_across_two_shadows() {
 /// The dashboard's word cloud: words from titles and summaries in their own spelling, without
 /// the language's stopwords, a feed's boilerplate, or markup.
 #[test]
-fn word_cloud_counts_meaningful_words_in_their_own_spelling() {
+fn word_cloud_ranks_meaningful_words_in_their_own_spelling() {
     let db = Db::open_in_memory().unwrap();
     let url = "https://e.example/w";
     let f = db.add_feed(url, "W", None);
@@ -142,20 +142,169 @@ fn word_cloud_counts_meaningful_words_in_their_own_spelling() {
         .collect();
     db.upsert_articles(f, url, &items);
     let words = db.word_cloud(Scope::Feed(f), 1_000, 50, "en").unwrap();
-    let count = |w: &str| words.iter().find(|c| c.word == w).map(|c| c.count);
+    let score = |w: &str| words.iter().find(|c| c.word == w).map(|c| c.score);
     // A name keeps its capital; a word seen lowercase a third as often as capitalized (as
     // headlines and sentence starts capitalize it) takes its lowercase spelling, accent kept.
-    assert_eq!(count("Rust"), Some(5));
-    assert_eq!(count("tomatoes"), Some(10));
-    assert_eq!(count("école"), Some(4));
+    assert!(score("Rust").is_some());
+    assert!(score("tomatoes").unwrap() > score("Rust").unwrap());
+    assert!(score("école").is_some());
     // Stopwords, the feed's boilerplate (in every article) and short or markup terms are gone.
     for gone in [
         "the", "and", "Comments", "comments", "URL", "url", "item", "https", "id",
     ] {
-        assert_eq!(count(gone), None, "{gone} should not be in the cloud");
+        assert_eq!(score(gone), None, "{gone} should not be in the cloud");
     }
-    // Most frequent first.
-    assert!(words.windows(2).all(|w| w[0].count >= w[1].count));
+    // Highest score first.
+    assert!(words.windows(2).all(|w| w[0].score >= w[1].score));
+}
+
+/// Synthetic retained articles reproduce an empty All Unread timeline with a nonempty store.
+#[test]
+fn unread_overview_tracks_exact_visible_membership() {
+    use daynews_db::{Feed, dashboard::DashboardCache};
+    let db = Db::open_in_memory().unwrap();
+    let url = "https://fixture.example/unread";
+    let feed = db.add_feed(url, "Subscribed fixture", None);
+    let other_url = "https://fixture.example/retained";
+    let other = db.add_feed(other_url, "Retained fixture", None);
+    db.upsert_articles(
+        feed,
+        url,
+        &[item("a", "Quartz", "", 100), item("b", "Jasper", "", 100)],
+    );
+    db.upsert_articles(other, other_url, &[item("c", "Topaz", "", 100)]);
+    let a = article_id(url, "a");
+    let b = article_id(url, "b");
+    db.set_read(b, true).unwrap();
+    let mut cache = DashboardCache::default();
+    let mut overview = || db.dashboard_cached(Scope::Unread, 200, &mut cache).unwrap();
+    let cloud = |ids: &[i64]| {
+        db.word_cloud_for_articles(ids, 90, "en")
+            .unwrap()
+            .into_iter()
+            .map(|w| w.word)
+            .collect::<Vec<_>>()
+    };
+    let original = overview();
+    assert_eq!(original.total, 2);
+    // WebDAV retains the second feed's rows and changes only its subscription flag.
+    let retained = db.container.get::<Feed>(other).unwrap();
+    retained.unsubscribed().write(true);
+    let quartz = overview();
+    assert_eq!((quartz.total, quartz.unread), (1, 1));
+    assert_eq!(
+        quartz.feeds.iter().map(|f| f.id).collect::<Vec<_>>(),
+        [feed]
+    );
+    assert_eq!(cloud(&quartz.article_ids), ["Quartz"]);
+    db.set_read(a, true).unwrap();
+    db.set_read(b, false).unwrap();
+    let jasper = overview();
+    assert_eq!(jasper.total, quartz.total);
+    assert_ne!(jasper.article_ids, quartz.article_ids);
+    assert_eq!(cloud(&jasper.article_ids), ["Jasper"]);
+    db.set_read(b, true).unwrap();
+    let empty = overview();
+    assert_eq!(empty.total, 0);
+    assert_eq!(empty.unread, 0);
+    assert!(empty.publishers.is_empty());
+    assert!(empty.article_ids.is_empty());
+    assert!(cloud(&empty.article_ids).is_empty());
+    assert!(titles(&db, Scope::Unread, "").is_empty());
+    assert!(
+        db.word_cloud(Scope::Unread, 200, 90, "en")
+            .unwrap()
+            .is_empty()
+    );
+    retained.unsubscribed().write(false);
+    assert_eq!(cloud(&overview().article_ids), ["Topaz"]);
+}
+
+/// Synthetic terms with equal numbers of mentions distributed over different selections.
+#[test]
+fn word_cloud_rewards_article_and_feed_coverage_and_prominent_fields() {
+    let db = Db::open_in_memory().unwrap();
+    let first = "https://fixture.example/first";
+    let second = "https://fixture.example/second";
+    let f1 = db.add_feed(first, "First", None);
+    let f2 = db.add_feed(second, "Second", None);
+    let description = format!(
+        "nebula zircon zircon garnet cobalt {}",
+        "moraine ".repeat(120)
+    );
+    let mut lead = item("a", "quasar", &description, 100);
+    lead.content_html = Some(
+        r#"<p class="attributeonly">nebula olivine OLIVINE olivine <b>Équinoxe</b></p>"#.into(),
+    );
+    db.upsert_articles(f1, first, &[lead, item("b", "", "garnet", 100)]);
+    db.upsert_articles(f2, second, &[item("c", "", "cobalt", 100)]);
+
+    let words = db.word_cloud(Scope::All, 200, 50, "en").unwrap();
+    let score = |word: &str| words.iter().find(|w| w.word == word).unwrap().score;
+    // Two feeds > two articles in one feed > two mentions in one description > one.
+    assert!(score("cobalt") > score("garnet"));
+    assert!(score("garnet") > score("moraine"));
+    assert!(score("moraine") > score("zircon"));
+    assert!(score("zircon") > score("nebula"));
+    // Titles and descriptions both beat a body-only mention, even a repeated one.
+    assert!(score("quasar") > score("nebula"));
+    assert!(score("nebula") >= 3 * score("olivine"));
+    assert_eq!(score("Équinoxe"), score("olivine"));
+    assert!(words.iter().all(|w| w.word != "attributeonly"));
+
+    let one_feed = db.word_cloud(Scope::Feed(f1), 200, 1, "en").unwrap();
+    assert_eq!(one_feed[0].word, "garnet");
+    assert_eq!(
+        db.word_cloud(Scope::All, 200, 1, "en").unwrap()[0].word,
+        "cobalt"
+    );
+}
+
+#[test]
+fn cloud_availability_batches_the_full_intersection_across_both_indexes() {
+    use daynews_db::dashboard::CloudWord;
+    use std::collections::HashSet;
+    let db = Db::open_in_memory().unwrap();
+    let url = "https://synthetic.invalid/cloud";
+    let feed = db.add_feed(url, "Synthetic cloud fixture", None);
+    let mut ab = item("ab", "Alpha", "unrelated", 100);
+    ab.author = Some("Béta".into());
+    let mut ac = item("ac", "Alpha", "unrelated", 101);
+    ac.content_html = Some("<p>Gamma</p>".into());
+    db.upsert_articles(feed, url, &[ab, ac]);
+    let candidates: Vec<_> = ["Alpha", "Beta", "Gamma", "Betamax"]
+        .into_iter()
+        .map(|w| CloudWord {
+            word: w.into(),
+            score: 1,
+        })
+        .collect();
+    let check = |scope, selected: &[&str], expected: &[&str]| {
+        let selected = selected.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let result = db
+            .cloud_matches(scope, 200, &selected, &candidates)
+            .unwrap();
+        assert_eq!(
+            result.available,
+            expected
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect::<HashSet<_>>()
+        );
+    };
+    check(Scope::Feed(feed), &["bÉta"], &["Alpha", "Beta"]);
+    check(Scope::All, &["Alpha"], &["Alpha", "Beta", "Gamma"]);
+    check(Scope::All, &["alpha", "Beta"], &["Alpha", "Beta"]);
+    check(Scope::All, &["Beta", "Gamma"], &[]);
+    // Every pair now co-occurs, but no article contains all three.
+    let other = "https://synthetic.invalid/another";
+    let second = db.add_feed(other, "Other fixture", None);
+    db.upsert_articles(second, other, &[item("bc", "Beta Gamma", "", 100)]);
+    check(Scope::All, &["Beta", "Gamma"], &["Beta", "Gamma"]);
+    check(Scope::Feed(feed), &["Beta", "Gamma"], &[]);
+    db.set_read(daynews_db::article_id(url, "ab"), true)
+        .unwrap();
+    check(Scope::Unread, &["Alpha"], &["Alpha", "Gamma"]);
 }
 
 #[test]
@@ -737,8 +886,7 @@ fn dashboards_measure_full_scopes_and_reuse_article_metrics_on_feed_checks() {
     assert_eq!(first.total, 2);
     assert_eq!(first.words, 403);
     assert_eq!(first.authors, 1);
-    assert_eq!(first.days.iter().map(|s| s.1).sum::<u64>(), 2);
-    assert_eq!(first.sources, vec![(feed, "Dashboard fixture".into(), 2)]);
+    assert_eq!(first.publishers, [feed].into_iter().collect());
     db.record_publications(feed, [now - 60, now - 86400 * 9]);
     db.feed_checked(feed, None, None);
     let checked = db
@@ -768,21 +916,14 @@ fn dashboards_measure_full_scopes_and_reuse_article_metrics_on_feed_checks() {
     let tagged = db.dashboard(Scope::Tag(tag), now).unwrap();
     assert_eq!(tagged.total, 2);
     assert_eq!(tagged.words, 5);
-    assert_eq!(tagged.sources.len(), 2);
+    assert_eq!(tagged.publishers, [feed, other].into_iter().collect());
     db.set_tagged(article_id(url, "one"), tag, false);
     assert_eq!(db.dashboard(Scope::Tag(tag), now).unwrap().total, 1);
-    assert_eq!(
-        db.dashboard(Scope::Today, now)
-            .unwrap()
-            .hourly
-            .iter()
-            .sum::<u64>(),
-        2
-    );
 }
 
 #[test]
-fn word_count_migration_is_persistent_and_only_processes_missing_metrics() {
+fn dashboard_word_migrations_fill_missing_article_and_body_metrics() {
+    use daynews_db::{ArticleBody, ArticleBodyFields};
     let root = std::env::temp_dir().join(format!(
         "daynews-dashboard-migration-{}",
         std::process::id()
@@ -795,12 +936,19 @@ fn word_count_migration_is_persistent_and_only_processes_missing_metrics() {
         let db = Db::open(&path).unwrap();
         let url = "https://fixture.example/migration";
         let feed = db.add_feed(url, "Fixture", None);
-        db.upsert_articles(feed, url, &[item("one", "Fixture", "one two three", 100)]);
+        let mut entry = item("one", "Fixture", "", 100);
+        entry.content_html = Some("<p>Three pyrite crystals.</p>".into());
+        db.upsert_articles(feed, url, &[entry]);
         id = article_id(url, "one");
         db.container
             .get::<Article>(id)
             .unwrap()
             .word_count()
+            .write(None);
+        db.container
+            .get::<ArticleBody>(id)
+            .unwrap()
+            .cloud_words()
             .write(None);
         db.container.save().unwrap();
     }
@@ -811,6 +959,8 @@ fn word_count_migration_is_persistent_and_only_processes_missing_metrics() {
             Some(3)
         );
         assert_eq!(db.dashboard(Scope::All, 200).unwrap().words, 3);
+        let cloud = db.word_cloud(Scope::All, 200, 50, "en").unwrap();
+        assert!(cloud.iter().any(|w| w.word == "pyrite"));
     }
     {
         let db = Db::open(&path).unwrap();

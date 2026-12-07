@@ -776,15 +776,13 @@ impl Db {
                     if let Some(body) = self.container.get::<ArticleBody>(local) {
                         if body.content_html().peek() != html {
                             update!(word_count, Some(dashboard::word_count(&html)));
+                            body.cloud_words()
+                                .write(Some(dashboard::body_cloud_words(&html)));
                             body.content_html().write(html);
                         }
                     } else {
                         update!(word_count, Some(dashboard::word_count(&html)));
-                        self.container.insert(ArticleBody {
-                            id: local,
-                            article: One::to(local),
-                            content_html: html,
-                        });
+                        self.container.insert(ArticleBody::new(local, html));
                     }
                 }
             } else {
@@ -805,11 +803,7 @@ impl Db {
                     ..Default::default()
                 });
                 if let Some(html) = e.content {
-                    self.container.insert(ArticleBody {
-                        id: local,
-                        article: One::to(local),
-                        content_html: html,
-                    });
+                    self.container.insert(ArticleBody::new(local, html));
                 }
             }
             let link = EntryLink {

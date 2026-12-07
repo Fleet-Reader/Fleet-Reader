@@ -207,7 +207,7 @@ sort_total_count = Total Count
 sort_manual = Manual
 feed_order_note = Reorder feeds to set refresh priority and article group order. Drag feeds or use Move Feed Up and Move Feed Down.
 
-# Dashboards. Numbers, dates, chart axes and countdown digits follow the active locale.
+# Dashboards. Numbers, dates and countdown digits follow the active locale.
 dashboard_articles = Articles
 dashboard_unread = Unread
 dashboard_reading = Reading time
@@ -220,25 +220,9 @@ dashboard_authors = { $count ->
     [one] One contributing author
    *[other] { NUMBER($count) } contributing authors
     }
-dashboard_activity = Articles by Date
-dashboard_activity_today = Arrivals by hour
-dashboard_activity_unread = Age of unread articles
-dashboard_activity_starred = When starred articles were published
-dashboard_activity_note = { DATETIME($start, dateStyle: "medium", timeStyle: "none") } – { DATETIME($end, dateStyle: "medium", timeStyle: "none") } · articles by publication date
-dashboard_today_note = Today, in your local time
 dashboard_words_title = Common words
-dashboard_words_note = Select words to toggle filtering
+dashboard_words_note = Dimmed words have no matches with your selection.
 dashboard_words_empty = Not enough text yet
-dashboard_sources = Articles by publisher
-dashboard_chart_date = { DATETIME($when, dateStyle: "medium", timeStyle: "none") }
-dashboard_chart_hour = { NUMBER($hour, minimumIntegerDigits: 2, useGrouping: "false") }:00
-dashboard_chart_count = Articles
-dashboard_age_today = <1 day
-dashboard_age_week = 1–6 days
-dashboard_age_month = 1–4 weeks
-dashboard_age_quarter = 1–3 months
-dashboard_age_old = 3+ months
-dashboard_other = Other publishers
 dashboard_empty = No stories here yet
 dashboard_loading = Loading overview…
 dashboard_automatic = AUTOMATIC REFRESH
@@ -407,9 +391,11 @@ settings_word_cloud_font = Word cloud font
 settings_word_cloud_system_font = System
 
 # Experimental WebDAV enrollment. Private credentials are never shown in these controls.
-dav_settings_title = WebDAV Sync
+dav_settings_title = Sync
 dav_server_section = Server
 dav_account_section = Account
+dav_sync_interval = Automatic sync interval
+dav_sync_interval_minutes = { NUMBER($minutes) } min
 dav_description = WebDAV keeps your subscriptions, collections, feed order, read/unread choices, and stars in a folder on your server. Each device downloads article content separately. Tags stay on each device, and Feedbin accounts sync separately.
     Use a server you trust: sync files are not encrypted on the server. To connect another device, copy the library ID from Advanced and enter it there before connecting. Changing the server requires disconnecting first.
 dav_endpoint = Server URL
@@ -464,12 +450,14 @@ badge_include_feed = Include in app icon badge
 activity_log = Activity Log
 activity_errors = Errors only
 activity_copy = Copy Contents
-activity_newer = Newer entries
-activity_older = Older entries
+activity_done = Done
+activity_entry_details = Entry Details
 activity_no_errors = No errors recorded
 activity_pair = { $first } · { $second }
 activity_empty = No activity recorded
 activity_load_failed = Couldn’t load the activity log.
+activity_sync_transfer = { NUMBER($elapsed) } ms · Object payload: { NUMBER($sent) } B sent, { NUMBER($received) } B received
+activity_sync_records = Records uploaded: { NUMBER($uploaded) } · Records downloaded: { NUMBER($downloaded) }
 activity_time = { DATETIME($when, dateStyle: "medium", timeStyle: "medium") }
 activity_foreground_fetch = Feed refresh
 activity_background_fetch = Background feed refresh

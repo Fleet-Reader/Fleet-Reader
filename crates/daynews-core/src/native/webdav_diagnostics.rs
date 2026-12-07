@@ -124,6 +124,10 @@ struct Operation {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Trace {
     counts: BTreeMap<String, u64>,
+    #[serde(default)]
+    sent_bytes: u64,
+    #[serde(default)]
+    received_bytes: u64,
     recent: VecDeque<Operation>,
 }
 
@@ -131,6 +135,7 @@ struct Trace {
 pub(super) struct RecordingStore<'a> {
     inner: &'a dyn Store,
     trace: Mutex<Trace>,
+    started: Instant,
 }
 fn milliseconds(start: Instant) -> u64 {
     start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
@@ -140,15 +145,42 @@ impl<'a> RecordingStore<'a> {
         Self {
             inner,
             trace: Mutex::new(Trace::default()),
+            started: Instant::now(),
         }
     }
-    async fn record<T>(&self, method: &str, work: StoreFuture<'_, T>) -> Result<T, StoreError> {
+    pub(super) fn metrics(
+        &self,
+        report: Option<&sync::SyncReport>,
+    ) -> crate::activity::SyncMetrics {
+        let trace = self
+            .trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::activity::SyncMetrics {
+            elapsed_ms: i64::try_from(milliseconds(self.started)).unwrap_or(i64::MAX),
+            sent_bytes: i64::try_from(trace.sent_bytes).unwrap_or(i64::MAX),
+            received_bytes: i64::try_from(trace.received_bytes).unwrap_or(i64::MAX),
+            uploaded: report.map(|r| i64::try_from(r.uploaded).unwrap_or(i64::MAX)),
+            downloaded: report.map(|r| i64::try_from(r.downloaded).unwrap_or(i64::MAX)),
+        }
+    }
+    async fn record<T>(
+        &self,
+        method: &str,
+        work: StoreFuture<'_, T>,
+        bytes: impl FnOnce(&T) -> (usize, usize),
+    ) -> Result<T, StoreError> {
         let start = Instant::now();
         let result = work.await;
         let mut trace = self
             .trace
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Ok(value) = &result {
+            let (sent, received) = bytes(value);
+            trace.sent_bytes = trace.sent_bytes.saturating_add(sent as u64);
+            trace.received_bytes = trace.received_bytes.saturating_add(received as u64);
+        }
         *trace.counts.entry(method.into()).or_default() += 1;
         if trace.recent.len() == OPERATIONS {
             trace.recent.pop_front();
@@ -166,22 +198,52 @@ impl Store for RecordingStore<'_> {
         self.inner.endpoint()
     }
     fn ensure_directory<'a>(&'a self, d: &'a [String]) -> StoreFuture<'a, ()> {
-        Box::pin(self.record("ensure_directory", self.inner.ensure_directory(d)))
+        Box::pin(
+            self.record("ensure_directory", self.inner.ensure_directory(d), |_| {
+                (0, 0)
+            }),
+        )
     }
     fn list<'a>(&'a self, d: &'a [String]) -> StoreFuture<'a, Vec<String>> {
-        Box::pin(self.record("list", self.inner.list(d)))
+        Box::pin(self.record("list", self.inner.list(d), |_| (0, 0)))
     }
     fn get<'a>(&'a self, d: &'a [String], n: &'a str) -> StoreFuture<'a, Option<Vec<u8>>> {
-        Box::pin(self.record("get", self.inner.get(d, n)))
+        Box::pin(self.record("get", self.inner.get(d, n), |b| {
+            (0, b.as_ref().map_or(0, Vec::len))
+        }))
+    }
+    fn read_object<'a>(
+        &'a self,
+        d: &'a [String],
+        n: &'a str,
+        validator: Option<&'a str>,
+    ) -> StoreFuture<'a, sync::store::ObjectRead> {
+        Box::pin(
+            self.record("get", self.inner.read_object(d, n, validator), |read| {
+                (
+                    0,
+                    match read {
+                        sync::store::ObjectRead::Bytes(b, _) => b.len(),
+                        _ => 0,
+                    },
+                )
+            }),
+        )
     }
     fn put<'a>(&'a self, d: &'a [String], n: &'a str, b: Vec<u8>) -> StoreFuture<'a, ()> {
-        Box::pin(self.record("put", self.inner.put(d, n, b)))
+        let len = b.len();
+        Box::pin(self.record("put", self.inner.put(d, n, b), move |_| (len, 0)))
     }
     fn create<'a>(&'a self, d: &'a [String], n: &'a str, b: Vec<u8>) -> StoreFuture<'a, Created> {
-        Box::pin(self.record("create", self.inner.create(d, n, b)))
+        let len = b.len();
+        Box::pin(
+            self.record("create", self.inner.create(d, n, b), move |created| {
+                (if *created == Created::Created { len } else { 0 }, 0)
+            }),
+        )
     }
     fn delete<'a>(&'a self, d: &'a [String], n: &'a str) -> StoreFuture<'a, bool> {
-        Box::pin(self.record("delete", self.inner.delete(d, n)))
+        Box::pin(self.record("delete", self.inner.delete(d, n), |_| (0, 0)))
     }
 }
 
@@ -191,6 +253,8 @@ struct Attempt {
     app_version: String,
     #[serde(default)]
     platform: String,
+    #[serde(default)]
+    previous_configuration: bool,
     started_at: i64,
     finished_at: Option<i64>,
     elapsed_ms: u64,
@@ -210,9 +274,14 @@ struct History {
     // Successful polling must not erase the last failure before someone can inspect it.
     last_failure: Option<Attempt>,
 }
-/// A failed autonomous sync must honor Retry-After across process restarts. An interrupted
-/// diagnostic write leaves the last completed attempt authoritative until a new result arrives.
-pub(super) fn automatic_retry_at(path: &std::path::Path) -> Option<i64> {
+/// A cold worker and the foreground scheduler share one clock. An unfinished pass still
+/// contacted the server and must not immediately trigger another attempt on the next wake.
+pub(super) struct Schedule {
+    pub last: i64,
+    pub retry_at: Option<i64>,
+    pub complete: bool,
+}
+pub(super) fn last_attempt(path: &std::path::Path) -> Option<Schedule> {
     let file = std::fs::File::open(path).ok()?;
     if file.metadata().ok()?.len() > MAX_BYTES {
         return None;
@@ -220,10 +289,28 @@ pub(super) fn automatic_retry_at(path: &std::path::Path) -> Option<i64> {
     let history: History = serde_json::from_reader(file.take(MAX_BYTES)).ok()?;
     let last = history
         .attempts
+        .back()
+        .filter(|a| !a.previous_configuration)?;
+    let previous = history
+        .attempts
         .iter()
         .rev()
-        .find(|a| a.finished_at.is_some())?;
-    (last.outcome == "failed").then(|| last.next_retry_at.unwrap_or(i64::MAX))
+        .find(|a| !a.previous_configuration && a.finished_at.is_some());
+    let retry_at = previous
+        .filter(|a| a.outcome == "failed")
+        .map(|a| a.next_retry_at.unwrap_or(i64::MAX));
+    let complete = last.outcome == "succeeded"
+        && last.report.as_ref().is_some_and(|r| {
+            r["uploads_deferred"] == false
+                && r["downloads_deferred"] == false
+                && r["waiting"] == 0
+                && r["held"] == 0
+        });
+    Some(Schedule {
+        last: last.finished_at.unwrap_or(last.started_at),
+        retry_at,
+        complete,
+    })
 }
 pub(super) struct Journal {
     path: PathBuf,
@@ -231,8 +318,8 @@ pub(super) struct Journal {
     start: Instant,
 }
 impl Journal {
-    fn start(path: PathBuf, manual: bool, reqwest: bool) -> std::io::Result<Self> {
-        let mut history: History = match std::fs::File::open(&path) {
+    fn read(path: &std::path::Path) -> std::io::Result<History> {
+        Ok(match std::fs::File::open(path) {
             Ok(file) => {
                 let mut bytes = Vec::new();
                 file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
@@ -244,7 +331,32 @@ impl Journal {
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => History::default(),
             Err(e) => return Err(e),
-        };
+        })
+    }
+    /// A verified account change starts a fresh schedule. Keep past diagnostics available.
+    pub(super) async fn account_changed(path: PathBuf) {
+        let result = day_async::spawn_blocking(move || -> std::io::Result<()> {
+            let mut history = Self::read(&path)?;
+            if history.attempts.is_empty() {
+                return Ok(());
+            }
+            for attempt in &mut history.attempts {
+                attempt.previous_configuration = true;
+            }
+            Self {
+                path,
+                history,
+                start: Instant::now(),
+            }
+            .save()
+        })
+        .await;
+        if !matches!(result, Ok(Ok(()))) {
+            log::warn!("sync diagnostics could not reset the account schedule");
+        }
+    }
+    fn start(path: PathBuf, manual: bool, reqwest: bool) -> std::io::Result<Self> {
+        let mut history = Self::read(&path)?;
         for attempt in &mut history.attempts {
             if attempt.outcome == "running" {
                 // Could be process death or an unwritten completion; do not invent an error.
@@ -257,6 +369,7 @@ impl Journal {
         history.attempts.push_back(Attempt {
             app_version: env!("CARGO_PKG_VERSION").into(),
             platform: std::env::consts::OS.into(),
+            previous_configuration: false,
             started_at: daynews_time::now_unix(),
             finished_at: None,
             elapsed_ms: 0,
@@ -393,13 +506,20 @@ mod tests {
                 .unwrap()
                 .finish(&Err(sync::Error::Integrity), None, None, &store)
                 .await;
+            assert_eq!(last_attempt(&path).unwrap().retry_at, Some(i64::MAX));
+            Journal::account_changed(path.clone()).await;
+            assert!(last_attempt(&path).is_none());
             for _ in 0..ATTEMPTS + 3 {
                 Journal::start(path.clone(), false, false)
                     .unwrap()
                     .finish(&Ok(sync::SyncReport::default()), None, Some(123), &store)
                     .await;
             }
+            let persisted = last_attempt(&path).unwrap();
+            assert!(persisted.complete);
+            assert!(persisted.retry_at.is_none());
             drop(Journal::start(path.clone(), true, true).unwrap());
+            assert!(!last_attempt(&path).unwrap().complete);
             let reopened = Journal::start(path.clone(), true, false).unwrap();
             assert_eq!(reopened.history.attempts.len(), ATTEMPTS);
             assert_eq!(
@@ -436,6 +556,25 @@ mod tests {
                     Some(vec![1, 2])
                 );
             }
+            let report = sync::SyncReport {
+                uploaded: 3,
+                downloaded: 7,
+                ..Default::default()
+            };
+            let metrics = store.metrics(Some(&report));
+            assert_eq!((metrics.uploaded, metrics.downloaded), (Some(3), Some(7)));
+            // A create collision transfers no new object payload.
+            assert_eq!(
+                store
+                    .create(&directory, "synthetic-private-name", vec![9; 50])
+                    .await
+                    .unwrap(),
+                Created::Exists
+            );
+            let metrics = store.metrics(None);
+            assert_eq!(metrics.sent_bytes, 2);
+            assert_eq!(metrics.received_bytes, (OPERATIONS as i64 + 1) * 2);
+            assert_eq!(metrics.downloaded, None);
             let trace = store.trace.lock().unwrap();
             assert_eq!(trace.recent.len(), OPERATIONS);
             assert_eq!(trace.counts["get"], OPERATIONS as u64 + 1);

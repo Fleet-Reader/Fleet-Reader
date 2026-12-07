@@ -76,12 +76,38 @@ thread_local! {
  static REPLICA:RefCell<Option<Replica>>=const{RefCell::new(None)};
  static CLIENT:RefCell<Option<WebDavStore>>=const{RefCell::new(None)};
  static INSTALLED:Cell<bool>=const{Cell::new(false)};
- static NEXT:Cell<i64>=const{Cell::new(0)};
+ static MANUAL:Cell<bool>=const{Cell::new(false)};
+ static LAST_ATTEMPT:Cell<Option<i64>>=const{Cell::new(None)};
  static FAILURES:Cell<u32>=const{Cell::new(0)};
  static IN_FLIGHT:RefCell<Option<futures_util::future::WeakShared<LocalBoxFuture<'static, bool>>>>=const{RefCell::new(None)};
- static REQUEST:Cell<u64>=const{Cell::new(0)};
  static BACKOFF:Cell<i64>=const{Cell::new(0)};
 }
+/// Device-local automatic WebDAV schedule, also used by cold background workers.
+pub const INTERVAL_KEY: &str = "webdav.sync.interval_minutes";
+pub const DEFAULT_INTERVAL_MINUTES: u32 = 15;
+pub const INTERVAL_CHOICES: [u32; 5] = [1, 5, 15, 30, 60];
+
+fn interval_seconds() -> i64 {
+    let minutes = day_part_preferences::get(INTERVAL_KEY)
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|value| INTERVAL_CHOICES.contains(value))
+        .unwrap_or(DEFAULT_INTERVAL_MINUTES);
+    i64::from(minutes) * 60
+}
+
+fn automatic_deadline(last: Option<i64>, backoff: i64, interval: i64) -> i64 {
+    last.map_or(0, |last| last.saturating_add(interval))
+        .max(backoff)
+}
+
+fn automatic_due() -> bool {
+    automatic_deadline(
+        LAST_ATTEMPT.with(Cell::get),
+        BACKOFF.with(Cell::get),
+        interval_seconds(),
+    ) <= daynews_time::now_unix()
+}
+
 pub fn status() -> Signal<Status> {
     STATUS.with(|s| *s)
 }
@@ -403,11 +429,18 @@ pub(super) async fn pending_replica() -> Option<Replica> {
     LIBRARY_SESSION.lock().await.as_ref()?.1.clone()
 }
 
-pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Result<(), DbError> {
+/// Returns true when a WebDAV pass ran successfully. Interval and pause checks may skip it.
+pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Result<bool, DbError> {
     let _transport = TRANSPORT.lock().await;
     let path = store_dir().join("webdav-diagnostics.json");
-    if diagnostics::automatic_retry_at(&path).is_some_and(|at| at > daynews_time::now_unix()) {
-        return Ok(());
+    if diagnostics::last_attempt(&path).is_some_and(|schedule| {
+        automatic_deadline(
+            Some(schedule.last),
+            schedule.retry_at.unwrap_or(0),
+            interval_seconds(),
+        ) > daynews_time::now_unix()
+    }) {
+        return Ok(false);
     }
     if pending_only {
         let pending = replica.worker().read(|db| {
@@ -417,14 +450,14 @@ pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Res
             Ok(pending)
         }).await?;
         if !pending {
-            return Ok(());
+            return Ok(false);
         }
     }
     let config: Config =
         serde_json::from_slice(&std::fs::read(config_path()).map_err(|_| failure())?)
             .map_err(|_| failure())?;
     if config.paused || config.disconnect_backup.is_some() {
-        return Ok(());
+        return Ok(false);
     }
     let operation = if pending_only {
         "exit_sync"
@@ -444,7 +477,14 @@ pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Res
     )?;
     let journal = diagnostics::Journal::begin(path, false, config.reqwest).await;
     let recording = diagnostics::RecordingStore::new(&client);
-    let result = replica.sync(&recording).await;
+    // Leave remote cleanup to foreground passes. A short wake is for reading and
+    // publishing library changes, and a cleanup backlog can need many DELETEs.
+    let options = adapter::day_sync::SyncOptions {
+        max_deletions: 0,
+        ..Default::default()
+    };
+    let result = replica.sync_with_options(&recording, options).await;
+    let metrics = recording.metrics(result.as_ref().ok());
     let delay = retry_delay(result.as_ref().err(), 1);
     if let Some(journal) = journal {
         let snapshot = adapter::progress(&replica).await.ok();
@@ -459,11 +499,16 @@ pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Res
     }
     match result {
         Ok(_) => {
-            crate::activity::record(operation, "", "completed", "");
-            Ok(())
+            crate::activity::record_sync(operation, "completed", "", &metrics);
+            Ok(true)
         }
         Err(error) => {
-            crate::activity::record(operation, "", "error", &diagnostics::sync_detail(&error));
+            crate::activity::record_sync(
+                operation,
+                "error",
+                &diagnostics::sync_detail(&error),
+                &metrics,
+            );
             Err(failure())
         }
     }
@@ -485,6 +530,7 @@ pub fn update_credentials(username: String, password: String, reqwest: bool) {
     });
     day_core::task(async move {
         let result = async {
+            let _transport = TRANSPORT.lock().await;
             let mut config: Config =
                 serde_json::from_slice(&std::fs::read(config_path()).map_err(|_| failure())?)
                     .map_err(|_| failure())?;
@@ -500,6 +546,8 @@ pub fn update_credentials(username: String, password: String, reqwest: bool) {
             config.reqwest = reqwest;
             save_secret(Secret { password }).await?;
             save_config(&config)?;
+            diagnostics::Journal::account_changed(store_dir().join("webdav-diagnostics.json"))
+                .await;
             status().update(|s| {
                 s.username = config.username;
                 s.reqwest = config.reqwest;
@@ -537,6 +585,7 @@ pub fn prepare(
     });
     day_core::task(async move {
         let result = async {
+            let _transport = TRANSPORT.lock().await;
             if config_path().exists() {
                 return Err(failure());
             }
@@ -576,6 +625,8 @@ pub fn prepare(
             };
             save_secret_at(Secret { password }, account).await?;
             save_config(&config)?;
+            diagnostics::Journal::account_changed(store_dir().join("webdav-diagnostics.json"))
+                .await;
             status().update(|s| {
                 s.space_id = identity.space().to_owned();
                 s.endpoint = config.endpoint;
@@ -599,19 +650,22 @@ pub fn prepare(
     });
 }
 pub fn request_soon() {
-    REQUEST.with(|n| n.set(n.get().wrapping_add(1)));
-    NEXT.with(|n| n.set((daynews_time::now_unix() + 3).max(BACKOFF.with(Cell::get))));
+    let _ = start_sync(false);
 }
 pub fn sync_now() {
     let _ = start_sync(true);
 }
 
 /// Join the current pass instead of opening a competing session. The detached task owns
-/// another clone, so timing out a refresh does not cancel in-flight sync or its follow-up.
+/// another clone, so timing out a refresh does not cancel in-flight sync.
 pub(super) async fn before_refresh(manual: bool) -> bool {
     let complete = match start_sync(manual) {
         Some(pass) => wait_for_pass(pass, day_core::sleep(10_000)).await,
-        None => status().get_untracked().phase == Phase::Disabled,
+        None => match status().get_untracked().phase {
+            Phase::Disabled => true,
+            Phase::Ready if !manual => !refresh::refresh_sync_pending(),
+            _ => false,
+        },
     };
     refresh::set_sync_pending(!complete);
     complete
@@ -632,9 +686,12 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
     if let Some(pass) =
         IN_FLIGHT.with(|slot| slot.borrow().as_ref().and_then(|pass| pass.upgrade()))
     {
+        if manual {
+            MANUAL.with(|m| m.set(true));
+        }
         return Some(pass);
     }
-    if !manual && BACKOFF.with(|n| n.get() > daynews_time::now_unix()) {
+    if !manual && !automatic_due() {
         return None;
     }
     if matches!(
@@ -656,51 +713,57 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
         s.detail = None;
         s.phase = Phase::Working;
     });
-    let generation = REQUEST.with(Cell::get);
     let diagnostic_path = store_dir().join("webdav-diagnostics.json");
     let reqwest = status().get_untracked().reqwest;
+    MANUAL.with(|m| m.set(manual));
     let pass = async move {
         let _transport = TRANSPORT.lock().await;
-        if !manual {
+        if !MANUAL.with(Cell::get) {
             let read_path = diagnostic_path.clone();
-            if let Ok(Some(at)) =
-                day_async::spawn_blocking(move || diagnostics::automatic_retry_at(&read_path)).await
-                && at > daynews_time::now_unix()
+            if let Ok(Some(schedule)) =
+                day_async::spawn_blocking(move || diagnostics::last_attempt(&read_path)).await
             {
-                BACKOFF.with(|n| n.set(at));
-                NEXT.with(|n| n.set(at));
-                status().update(|s| {
-                    s.phase = if at == i64::MAX {
-                        Phase::Attention
-                    } else {
-                        Phase::Failed
-                    }
-                });
-                return false;
+                LAST_ATTEMPT.with(|n| n.set(Some(schedule.last)));
+                BACKOFF.with(|n| n.set(schedule.retry_at.unwrap_or(0)));
+                if !MANUAL.with(Cell::get) && !automatic_due() {
+                    status().update(|s| {
+                        s.phase = match schedule.retry_at {
+                            Some(i64::MAX) => Phase::Attention,
+                            Some(_) => Phase::Failed,
+                            None => {
+                                if schedule.complete {
+                                    s.last_sync = Some(schedule.last);
+                                }
+                                Phase::Ready
+                            }
+                        };
+                    });
+                    refresh::set_sync_pending(!schedule.complete);
+                    return schedule.complete;
+                }
             }
         }
-        let journal = diagnostics::Journal::begin(diagnostic_path, manual, reqwest).await;
-        let recording = diagnostics::RecordingStore::new(&c);
+        let journal =
+            diagnostics::Journal::begin(diagnostic_path, MANUAL.with(Cell::get), reqwest).await;
         let before = refresh::active_feeds(&r.worker()).await;
+        let recording = diagnostics::RecordingStore::new(&c);
         let result = r.sync(&recording).await;
+        let metrics = recording.metrics(result.as_ref().ok());
         let detail = result.as_ref().err().map(diagnostics::sync_detail);
         let _ = day_async::spawn_blocking(move || {
-            crate::activity::record(
+            crate::activity::record_sync(
                 "sync",
-                "",
                 if detail.is_some() {
                     "error"
                 } else {
                     "completed"
                 },
                 detail.as_deref().unwrap_or_default(),
+                &metrics,
             )
         })
         .await;
         let after = refresh::active_feeds(&r.worker()).await;
-        let deferred = result.as_ref().is_ok_and(|report| {
-            report.downloads_deferred || report.uploads_deferred || report.pending_deletions > 0
-        });
         let complete = result.as_ref().is_ok_and(|report| {
             !report.downloads_deferred
                 && !report.uploads_deferred
@@ -732,12 +795,11 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
                 Phase::Failed
             };
         });
-        let delay = follow_up_delay(delay, result.is_ok(), generation, deferred);
+        LAST_ATTEMPT.with(|n| n.set(Some(daynews_time::now_unix())));
         let next = delay
             .map(|seconds| daynews_time::now_unix().saturating_add(seconds))
             .unwrap_or(i64::MAX);
         BACKOFF.with(|n| n.set(if result.is_ok() { 0 } else { next }));
-        NEXT.with(|n| n.set(next));
         if let Some(journal) = journal {
             journal
                 .finish(
@@ -770,19 +832,6 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
     });
     Some(pass)
 }
-fn follow_up_delay(
-    delay: Option<i64>,
-    success: bool,
-    generation: u64,
-    deferred: bool,
-) -> Option<i64> {
-    if success && (deferred || REQUEST.with(Cell::get) != generation) {
-        Some(3)
-    } else {
-        delay
-    }
-}
-
 pub(super) fn install() {
     if INSTALLED.with(|i| i.replace(true)) {
         return;
@@ -790,9 +839,7 @@ pub(super) fn install() {
     day_core::task(async {
         let _ = ready_worker().await;
         loop {
-            if NEXT.with(|n| n.get() <= daynews_time::now_unix()) {
-                let _ = start_sync(false);
-            }
+            let _ = start_sync(false);
             day_core::sleep(5_000).await;
         }
     });
@@ -802,7 +849,9 @@ pub(super) fn install() {
 // request_soon cannot defeat server backoff. A manual Sync Now remains available.
 fn retry_delay(error: Option<&adapter::day_sync::Error>, failures: u32) -> Option<i64> {
     use adapter::day_sync::{Error as E, StoreErrorKind as K};
-    let Some(error) = error else { return Some(60) };
+    let Some(error) = error else {
+        return Some(interval_seconds());
+    };
     let backoff = (15_i64.saturating_mul(1_i64 << failures.min(6))).min(900);
     match error {
         E::WrongSpace
@@ -866,8 +915,8 @@ pub fn pause(paused: bool) {
             Phase::Ready
         }
     });
-    if !paused {
-        NEXT.with(|n| n.set(0));
+    if !paused && result.is_ok() {
+        request_soon();
     }
 }
 
@@ -1001,23 +1050,13 @@ mod retry_tests {
     }
 
     #[test]
-    fn request_during_sync_is_preserved_without_overriding_failure_backoff() {
-        REQUEST.with(|n| n.set(7));
-        let generation = REQUEST.with(Cell::get);
-        BACKOFF.with(|n| n.set(i64::MAX));
-        request_soon();
-        assert_ne!(REQUEST.with(Cell::get), generation);
-        assert_eq!(NEXT.with(Cell::get), i64::MAX);
-        assert_eq!(follow_up_delay(Some(60), true, generation, false), Some(3));
-        assert_eq!(
-            follow_up_delay(Some(120), false, generation, false),
-            Some(120)
-        );
-        assert_eq!(follow_up_delay(None, false, generation, false), None);
-        let current = REQUEST.with(Cell::get);
-        assert_eq!(follow_up_delay(Some(60), true, current, false), Some(60));
-        assert_eq!(follow_up_delay(Some(60), true, current, true), Some(3));
-        BACKOFF.with(|n| n.set(0));
+    fn automatic_triggers_share_the_interval_and_honor_longer_server_backoff() {
+        assert_eq!(automatic_deadline(None, 0, 900), 0);
+        assert_eq!(automatic_deadline(Some(100), 0, 900), 1000);
+        assert_eq!(automatic_deadline(Some(100), 1300, 900), 1300);
+        assert_eq!(automatic_deadline(Some(100), i64::MAX, 60), i64::MAX);
+        // A preference edit immediately changes the deadline relative to the same last pass.
+        assert_eq!(automatic_deadline(Some(100), 0, 60), 160);
     }
 
     #[test]
@@ -1103,6 +1142,6 @@ mod retry_tests {
             ),
             None
         );
-        assert_eq!(retry_delay(None, 0), Some(60));
+        assert_eq!(retry_delay(None, 0), Some(interval_seconds()));
     }
 }

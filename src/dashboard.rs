@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! A viewport-sized native dashboard. Chart data is a worker-owned metadata projection;
-//! only the visible countdown changes each second, never the database or the chart marks.
+//! Native feed overviews with a refresh schedule, article metrics and a word cloud.
 use crate::res;
 use crate::theme;
 use day::prelude::*;
 use day_core::{Boundary, Flex, Layout, LayoutOps};
-use day_piece_charts::{
-    Coordinate, LegendPosition, Mark, area, bar, chart, line, sector, time, value,
-};
 use day_spec::{Affine, Point, Proposal, Rect};
 use daynews_db::{Scope, dashboard::Dashboard};
 use std::rc::Rc;
@@ -84,254 +80,6 @@ fn metric(
     .spacing(3.0)
     .align(HAlign::Leading)
     .grow(Dimension::Width)
-    .any()
-}
-fn age_labels() -> [String; 5] {
-    [
-        res::str::dashboard_age_today().format(),
-        res::str::dashboard_age_week().format(),
-        res::str::dashboard_age_month().format(),
-        res::str::dashboard_age_quarter().format(),
-        res::str::dashboard_age_old().format(),
-    ]
-}
-fn count_axis(config: &mut day_piece_charts::ChartConfig, max: u64) {
-    let max = max.max(1);
-    config.y_scale.domain = Some(day_piece_charts::Interval::new(0.0, max as f64));
-    config.y_axis.format = Some(Rc::new(|v| {
-        res::str::dashboard_number(v.as_continuous().unwrap_or(0.0)).format()
-    }));
-    config.y_axis.values = Some(if max <= 1 {
-        vec![0.0, 1.0]
-    } else {
-        vec![0.0, max.div_ceil(2) as f64, max as f64]
-    });
-}
-fn activity(data: Data, scope: Scope) -> Vec<Mark> {
-    let count = res::str::dashboard_chart_count().format();
-    if scope == Scope::Unread {
-        return age_labels()
-            .into_iter()
-            .zip(read(data, |d| d.ages))
-            .map(|(age, n)| {
-                bar(value("", age), value(&count, n))
-                    .foreground(day::resolve(accent(scope)))
-                    .corner_radius(5.0)
-            })
-            .collect();
-    }
-    if scope == Scope::Today {
-        return read(data, |d| d.hourly)
-            .into_iter()
-            .enumerate()
-            .map(|(hour, n)| {
-                bar(
-                    value("", res::str::dashboard_chart_hour(hour as f64).format()),
-                    value(&count, n),
-                )
-                .foreground(day::resolve(accent(scope)))
-                .corner_radius(3.0)
-            })
-            .collect();
-    }
-    let now = daynews_time::now_unix();
-    let local_now = now + i64::from(daynews_time::local_offset_seconds(now).unwrap_or(0));
-    let earliest = read(data, |d| d.days.first().map(|d| d.0)).unwrap_or(local_now);
-    let span = ((local_now - earliest).div_euclid(86400) + 1).clamp(28, 366);
-    let width = (span + 13) / 14;
-    let end = local_now.div_euclid(86400) * 86400;
-    let start = end - (width * 14 - 1) * 86400;
-    let mut bins = [0_u64; 14];
-    data.with(|snapshot| {
-        if let Some(snapshot) = snapshot {
-            for &(date, n) in &snapshot.days {
-                let index = (date - start).div_euclid(width * 86400);
-                if (0..14).contains(&index) {
-                    bins[index as usize] += n;
-                }
-            }
-        }
-    });
-    bins.into_iter()
-        .enumerate()
-        .flat_map(|(i, n)| {
-            let date = (start + (i as i64 * width + width / 2) * 86400) as f64;
-            [
-                area(time("", date), value(&count, n))
-                    .foreground(day::resolve(accent(scope)))
-                    .opacity(0.18),
-                line(time("", date), value(&count, n))
-                    .foreground(day::resolve(accent(scope)))
-                    .line_width(2.8),
-            ]
-        })
-        .collect()
-}
-fn activity_card(data: Data, scope: Signal<Scope>) -> AnyPiece {
-    let selection = Signal::new(None);
-    card(
-        column((
-            label(move || match scope.get() {
-                Scope::Today => res::str::dashboard_activity_today().format(),
-                Scope::Unread => res::str::dashboard_activity_unread().format(),
-                Scope::Starred => res::str::dashboard_activity_starred().format(),
-                _ => res::str::dashboard_activity().format(),
-            })
-            .preset(&HEADLINE)
-            .color(theme::TEXT),
-            when(
-                move || scope.get() != Scope::Unread,
-                move || {
-                    label(move || match scope.get() {
-                        Scope::Today => res::str::dashboard_today_note().format(),
-                        _ => {
-                            let now = daynews_time::now_unix();
-                            let now = now
-                                + i64::from(daynews_time::local_offset_seconds(now).unwrap_or(0));
-                            let start = read(data, |d| d.days.first().map(|d| d.0))
-                                .unwrap_or(now - 27 * 86400);
-                            res::str::dashboard_activity_note(res::str::DashboardActivityNote {
-                                end: now as f64,
-                                start: start as f64,
-                            })
-                            .format()
-                        }
-                    })
-                    .preset(&CAPTION)
-                    .color(theme::TEXT_MUTED)
-                },
-            ),
-            chart(move || activity(data, scope.get()))
-                .animated()
-                .animate_appearance()
-                .legend(LegendPosition::Hidden)
-                .label_size(10.0)
-                .configure(move |config| {
-                    let max = activity(data, scope.get())
-                        .iter()
-                        .filter_map(|mark| mark.y.as_ref().and_then(|y| y.datum.as_continuous()))
-                        .fold(0.0_f64, f64::max) as u64;
-                    count_axis(config, max);
-                    config.x_axis.desired_count = 4;
-                    config.x_axis.format = if matches!(scope.get(), Scope::Today | Scope::Unread) {
-                        None
-                    } else {
-                        Some(Rc::new(|v| {
-                            res::str::dashboard_chart_date(v.as_continuous().unwrap_or(0.0))
-                                .format()
-                        }))
-                    };
-                })
-                .interact(
-                    day_piece_charts::Inspect::new(selection)
-                        .snap(day_piece_charts::Snap::NearestX)
-                        .guides(day_piece_charts::Guides::RULE),
-                )
-                .id(day::id!(dashboard_activity_chart))
-                .grow(Dimension::Both),
-        ))
-        .spacing(5.0)
-        .align(HAlign::Leading)
-        .grow(Dimension::Both),
-    )
-    .any()
-}
-fn sources(data: Data) -> Vec<(u64, String, u64)> {
-    let mut sources = read(data, |d| d.sources.clone());
-    if sources.len() > 4 {
-        let other = sources.drain(4..).map(|s| s.2).sum();
-        sources.push((0, res::str::dashboard_other().format(), other));
-    }
-    sources
-}
-fn sources_card(data: Data) -> AnyPiece {
-    let highlighted =
-        day_piece_charts::PointSelection::new().project(day_piece_charts::Projection::Series);
-    let links = day_piece_charts::Links::new().on_open(|target| {
-        if let Some(id) = target
-            .strip_prefix("feed:")
-            .and_then(|id| id.parse::<u64>().ok())
-        {
-            if crate::feed_list::FeedList::app()
-                .unread_only
-                .get_untracked()
-            {
-                crate::feed_list::toggle();
-            }
-            // Changing scopes closes the compact reader. A publisher link opens the
-            // target overview, so restore the detail layer after navigation settles.
-            let scene = daynews_core::scene();
-            batch(|| {
-                daynews_core::select_scope(Scope::Feed(id));
-                navigate(target);
-                day::reactive::at_turn_end(move || scene.reader_open.set(true));
-            });
-        }
-    });
-    card(
-        column((
-            label(res::str::dashboard_sources())
-                .preset(&HEADLINE)
-                .color(theme::TEXT),
-            PublisherPieces(vec![
-                chart(move || {
-                    sources(data)
-                        .into_iter()
-                        .map(|(id, _, n)| {
-                            let mark = sector(value("", n))
-                                .by_series(value("", id.to_string()))
-                                .angular_inset(2.0);
-                            if id == 0 {
-                                mark
-                            } else {
-                                mark.link(format!("feed:{id}"))
-                            }
-                        })
-                        .collect()
-                })
-                .coordinate(Coordinate::donut(0.68))
-                .animated()
-                .animate_appearance()
-                .legend(LegendPosition::Hidden)
-                .condition(
-                    highlighted.predicate(),
-                    day_piece_charts::Visual::default(),
-                    day_piece_charts::Visual::opacity(0.22),
-                )
-                .interact(highlighted.on(day_piece_charts::EventSource::Hover))
-                .interact(links.clone())
-                .id(day::id!(dashboard_publisher_chart))
-                .any(),
-                day_piece_charts::legend(move || {
-                    sources(data)
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (id, name, n))| {
-                            let entry = day_piece_charts::LegendEntry::new(
-                                id.to_string(),
-                                name,
-                                day_piece_charts::categorical(i),
-                            )
-                            .detail(res::str::dashboard_number(n as f64).format());
-                            if id == 0 {
-                                entry
-                            } else {
-                                entry.link(format!("feed:{id}"))
-                            }
-                        })
-                        .collect()
-                })
-                .interact(highlighted.on(day_piece_charts::EventSource::Hover))
-                .entry_id(|key| day::id!(dashboard_publisher, key))
-                .links(links)
-                .any(),
-            ])
-            .grow(Dimension::Both),
-        ))
-        .spacing(3.0)
-        .align(HAlign::Leading)
-        .grow(Dimension::Both),
-    )
     .any()
 }
 fn cadence(seconds: i64) -> String {
@@ -463,8 +211,7 @@ fn policy(data: Data) -> String {
         res::str::dashboard_policy().format()
     }
 }
-/// The library's refresh forecast along the bottom of every overview but a feed's, whose
-/// schedule sits in its settings card instead.
+/// The refresh schedule and its policy for a group of feeds.
 fn forecast(data: Data, clock: Signal<i64>) -> AnyPiece {
     card(
         column((
@@ -554,6 +301,7 @@ pub fn dashboard() -> impl Piece {
             .font(Font::Caption2)
             .single_line()
             .color(move || accent(scope.get()))
+            .id(day::id!(dashboard_summary))
         }),
     ))
     .spacing(5.0)
@@ -630,7 +378,7 @@ pub fn dashboard() -> impl Piece {
                     if matches!(scope.get(), Scope::Feed(_)) {
                         d.authors
                     } else {
-                        d.sources.len()
+                        d.publishers.len()
                     }
                 }) as f64)
                 .format()
@@ -643,43 +391,28 @@ pub fn dashboard() -> impl Piece {
     .grow(Dimension::Width)
     .any();
     let words = Signal::new(None);
-    daynews_core::watch_word_cloud(scope, local_day, words);
-    // The regions share the viewport, and scroll once it is too short for the charts to draw
-    // (`min_height`): a feed's settings take a short window's room first, and its word cloud
-    // the rest.
+    daynews_core::watch_word_cloud(data, words);
+    let details = switch(
+        move || match scope.get() {
+            Scope::Feed(id) => Some((id, daynews_core::state().folders.with(Vec::len))),
+            _ => None,
+        },
+        move |key| match *key {
+            Some((feed, _)) => feed_settings(feed, data, scope, clock),
+            None => forecast(data, clock),
+        },
+    );
     scroll(
-        DashboardPieces(
-            scope,
-            vec![
-                hero,
-                // A feed's own settings, under its name: the first thing to change on its overview.
-                keyed(
-                    move || match scope.get() {
-                        Scope::Feed(id) => Some((id, daynews_core::state().folders.with(Vec::len))),
-                        _ => None,
-                    },
-                    move |&(feed, _)| feed_settings(feed, data, scope, clock),
-                )
-                .any(),
-                metrics,
-                when(
-                    move || !matches!(scope.get(), Scope::Feed(_)),
-                    move || activity_card(data, scope),
-                )
-                .any(),
-                words_card(words, scope),
-                when(
-                    move || !matches!(scope.get(), Scope::Feed(_)),
-                    move || sources_card(data),
-                )
-                .any(),
-                when(
-                    move || !matches!(scope.get(), Scope::Feed(_)),
-                    move || forecast(data, clock),
-                )
-                .any(),
-            ],
-        )
+        DashboardPieces([
+            hero,
+            details.any(),
+            metrics,
+            when(
+                move || read(data, |d| d.total > 0),
+                move || words_card(words, scope, local_day),
+            )
+            .any(),
+        ])
         .padding(18.0),
     )
     .background(theme::BG)
@@ -813,13 +546,60 @@ fn unsubscribe(feed: u64) {
     });
 }
 
-/// The most frequent words in titles and summaries. Selected words filter the timeline together.
+#[derive(Clone, Copy, PartialEq)]
+enum WordState {
+    Selected,
+    Available,
+    Unavailable,
+    Pending,
+}
+
+/// The highest-scoring words in the current scope. Selected words filter the timeline together.
 fn words_card(
     words: Signal<Option<Vec<daynews_db::dashboard::CloudWord>>>,
     scope: Signal<Scope>,
+    local_day: Signal<i64>,
 ) -> AnyPiece {
     let scene = daynews_core::scene();
     let filter = scene.search;
+    let matches = Signal::new(None);
+    daynews_core::watch_cloud_matches(scope, local_day, words, matches);
+    let states = Memo::new(move || {
+        let scope = scope.get();
+        let filter = filter.get();
+        let selected = filter.selected_words();
+        let chosen: std::collections::HashSet<_> = selected
+            .iter()
+            .map(|w| daynews_db::dashboard::fold(w))
+            .collect();
+        words.with(|words| {
+            matches.with(|answer| {
+                let answer = answer
+                    .as_ref()
+                    .filter(|a| a.scope == scope && a.selected == selected);
+                words
+                    .iter()
+                    .flatten()
+                    .map(|word| {
+                        if chosen.contains(&daynews_db::dashboard::fold(&word.word)) {
+                            WordState::Selected
+                        } else if selected.is_empty() {
+                            WordState::Available
+                        } else {
+                            match answer {
+                                Some(a) if a.available.contains(&word.word) => WordState::Available,
+                                Some(_) => WordState::Unavailable,
+                                None => WordState::Pending,
+                            }
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+    });
+    let interactive = move |i: usize| {
+        states.with(|s| matches!(s.get(i), Some(WordState::Selected | WordState::Available)))
+    };
     let hovered: Signal<Option<usize>> = Signal::new(None);
     // The placement for the last words and size drawn: a hover redraws the canvas, and the
     // spiral search is the expensive part.
@@ -841,9 +621,14 @@ fn words_card(
             label(res::str::dashboard_words_title())
                 .preset(&HEADLINE)
                 .color(theme::TEXT),
-            label(res::str::dashboard_words_note())
-                .preset(&CAPTION)
-                .color(theme::TEXT_MUTED),
+            when(
+                move || words.with(|w| w.as_ref().is_some_and(|w| !w.is_empty())),
+                || {
+                    label(res::str::dashboard_words_note())
+                        .preset(&CAPTION)
+                        .color(theme::TEXT_MUTED)
+                },
+            ),
             when(
                 move || words.with(|w| w.as_ref().is_some_and(|w| w.is_empty())),
                 move || {
@@ -878,17 +663,16 @@ fn words_card(
                 };
                 let accent = accent(scope.get());
                 let hover = hovered.get();
-                let selected = filter.with(|query| {
-                    query
-                        .selected_words()
-                        .iter()
-                        .map(|word| daynews_db::dashboard::fold(word))
-                        .collect::<std::collections::HashSet<_>>()
-                });
+                let states = states.get();
                 for word in layout {
                     let text = &list[word.index].word;
-                    let chosen = selected.contains(&daynews_db::dashboard::fold(text));
-                    let lit = chosen || hover == Some(word.index);
+                    let state = states
+                        .get(word.index)
+                        .copied()
+                        .unwrap_or(WordState::Pending);
+                    let chosen = state == WordState::Selected;
+                    let lit =
+                        chosen || (state == WordState::Available && hover == Some(word.index));
                     if lit {
                         d.fill(
                             Shape::RoundedRect(word.frame.inset(-3.0), 5.0),
@@ -897,7 +681,9 @@ fn words_card(
                     }
                     let text_style = TextStyle {
                         size: word.size,
-                        color: if lit {
+                        color: if state == WordState::Unavailable {
+                            theme::TEXT_MUTED.with_alpha(0.46)
+                        } else if lit {
                             accent
                         } else {
                             cloud_color(word.index, text, word.weight, accent)
@@ -922,6 +708,7 @@ fn words_card(
             .id(day::id!(dashboard_word_cloud))
             .on_tap_at(move |point| {
                 if let Some(index) = tap(point)
+                    && interactive(index)
                     && let Some(word) =
                         words.with_untracked(|w| w.as_ref().and_then(|w| w.get(index)).cloned())
                 {
@@ -932,7 +719,7 @@ fn words_card(
             })
             .on_hover(move |point| hovered.set_if_changed(point.and_then(&at)))
             .cursor(move || {
-                if hovered.get().is_some() {
+                if hovered.get().is_some_and(interactive) {
                     Cursor::Pointer
                 } else {
                     Cursor::Default
@@ -1038,14 +825,14 @@ fn word_hash(word: &str) -> u64 {
     })
 }
 
-/// Lay `words` (most frequent first) out in `area` the way Wordle and d3-cloud do. Each word,
+/// Lay `words` (highest score first) out in `area` the way Wordle and d3-cloud do. Each word,
 /// largest first, starts at the middle and walks out along an Archimedean spiral, stretched to
 /// the area's shape, until its box overlaps no word already placed; its starting angle comes
 /// from the word, so the cloud is organic but the same every time. `across_and_up` sets about
 /// two words in five upright (the largest always reads across); at each step of the spiral a
 /// word tries its own direction and then the other, which packs the cloud tighter than either
 /// direction alone. Type size follows the square
-/// root of a word's count between the least and most frequent, so the middle of the range
+/// root of a word's normalized score, so the middle of the range
 /// stays legible. When the larger words cannot all find room, the whole cloud shrinks and is
 /// placed again; the smallest words are left out last.
 fn cloud_layout(
@@ -1060,12 +847,12 @@ fn cloud_layout(
         return Vec::new();
     }
     let (low, high) = words.iter().fold((u64::MAX, 0), |(lo, hi), w| {
-        (lo.min(w.count), hi.max(w.count))
+        (lo.min(w.score), hi.max(w.score))
     });
     let range = (high - low).max(1) as f64;
     let weights: Vec<f64> = words
         .iter()
-        .map(|w| ((w.count - low) as f64 / range).sqrt())
+        .map(|w| ((w.score - low) as f64 / range).sqrt())
         .collect();
     // The words that must fit before the cloud is allowed to drop any: the larger ones.
     let required = words.len().min(24).max(words.len() * 2 / 3);
@@ -1176,11 +963,8 @@ fn spiral_place(
     }
 }
 
-/// Measures and places the seven dashboard regions inside the exact offered viewport, never
-/// shorter than `min_height`: the scroll around it offers no height and then places it at the
-/// taller of that and the viewport. No reactive state writes occur in layout. Charts share
-/// flexible space.
-struct DashboardPieces(Signal<Scope>, Vec<AnyPiece>);
+/// The header, refresh card, metrics and word cloud share one layout across all scopes.
+struct DashboardPieces([AnyPiece; 4]);
 impl Piece for DashboardPieces {
     fn build(self, cx: &mut BuildCx) -> day::RNode {
         let node = cx.native(
@@ -1189,30 +973,7 @@ impl Piece for DashboardPieces {
                 clips: true,
                 ..Default::default()
             },
-            Rc::new(DashboardLayout { scope: self.0 }),
-            Flex::default(),
-            Boundary::No,
-        );
-        cx.under(node, |cx| {
-            for child in self.1 {
-                child.build(cx);
-            }
-        });
-        node
-    }
-}
-// Reserve chart space independently of the legend's intrinsic height. In short
-// windows a vertical stack otherwise lets its five legend rows consume the donut.
-struct PublisherPieces(Vec<AnyPiece>);
-impl Piece for PublisherPieces {
-    fn build(self, cx: &mut BuildCx) -> day::RNode {
-        let node = cx.native(
-            day_spec::kinds::CONTAINER,
-            &day_spec::props::ContainerProps {
-                clips: true,
-                ..Default::default()
-            },
-            Rc::new(PublisherLayout),
+            Rc::new(DashboardLayout),
             Flex::default(),
             Boundary::No,
         );
@@ -1224,100 +985,36 @@ impl Piece for PublisherPieces {
         node
     }
 }
-struct PublisherLayout;
-fn publisher_regions(size: Size) -> [Rect; 2] {
-    let gap = 8.0_f64.min(size.width / 4.0);
-    let plot = (size.width - gap) * 0.38;
-    [
-        Rect::new(0.0, 0.0, plot, size.height),
-        Rect::new(plot + gap, 0.0, size.width - plot - gap, size.height),
-    ]
-}
-impl Layout for PublisherLayout {
-    fn measure(&self, cx: &mut dyn LayoutOps, children: &[day::RNode], p: Proposal) -> Size {
-        let size = Size::new(p.width.unwrap_or(240.0), p.height.unwrap_or(150.0));
-        for (&child, rect) in children.iter().zip(publisher_regions(size)) {
-            cx.measure_child(child, Proposal::exact(rect.size));
-        }
-        size
-    }
-    fn place(&self, cx: &mut dyn LayoutOps, children: &[day::RNode], bounds: Rect) {
-        for (&child, rect) in children.iter().zip(publisher_regions(bounds.size)) {
-            cx.place_child(child, rect);
-        }
-    }
-}
-struct DashboardLayout {
-    scope: Signal<Scope>,
-}
-/// The dashboard's seven regions, top to bottom: the hero, a feed's settings (`settings` tall,
-/// zero elsewhere), the metrics, the activity chart, the word cloud and, beside it, the publisher
-/// mix, then the refresh forecast along the bottom. A `feed`'s overview has no activity chart,
-/// publisher mix or forecast (its schedule is in its settings), so its word cloud takes the rest.
-fn regions(size: Size, settings: f64, feed: bool) -> [Rect; 7] {
+struct DashboardLayout;
+
+/// The refresh card keeps its measured height. The word cloud fills the remaining width and height.
+fn regions(size: Size, details: f64) -> [Rect; 4] {
     let w = size.width.max(0.0);
     let h = size.height.max(0.0);
-    let compact = w < 480.0;
     let gap = 10.0_f64.min(h / 50.0).min(w / 4.0);
-    // In smaller windows, reserve space for the plots before the decorative header and
-    // footer. Their old combined 74% allocation left only enough room for chart titles and
-    // padding, so the flexible chart nodes collapsed to zero height.
-    let hero = (if compact { 100.0_f64 } else { 112.0_f64 }).min(h * 0.15);
+    let hero = (if w < 480.0 { 100.0_f64 } else { 112.0_f64 }).min(h * 0.15);
     let metrics = 62.0_f64.min(h * 0.08);
-    // A feed's settings keep their whole height; the dashboard scrolls (`min_height`) before
-    // they are cut short, so only a viewport too short for anything else squeezes them.
-    let settings = settings
-        .min((h - hero - metrics - 3.0 * gap).max(0.0))
-        .max(0.0);
-    let settings_gap = if settings > 0.0 { gap } else { 0.0 };
-    let (footer, footer_gaps) = if feed {
-        (0.0, 0.0)
-    } else {
-        (104.0_f64.min(h * 0.2), 2.0 * gap)
-    };
-    let plot =
-        (h - hero - settings - settings_gap - metrics - footer - footer_gaps - 2.0 * gap).max(0.0);
-    let y = hero + settings + settings_gap + metrics + 2.0 * gap;
-    // The activity chart keeps enough height to draw its line even in a short window; the word
-    // cloud gets the rest.
-    let (activity_h, activity_gap) = if feed {
-        (0.0, 0.0)
-    } else {
-        ((plot * 0.4).max((plot * 0.5).min(130.0)), gap)
-    };
-    let lower = (plot - activity_h - activity_gap).max(0.0);
-    let lower_y = y + activity_h + activity_gap;
-    // The cloud takes the larger share beside the publishers: words need width.
-    let (cloud_w, side_w) = if !feed {
-        let cloud = ((w - gap) * 0.6).max(0.0);
-        (cloud, (w - gap - cloud).max(0.0))
-    } else {
-        (w, 0.0)
-    };
+    let details = details.clamp(0.0, (h - hero - metrics - 3.0 * gap).max(0.0));
+    let card_y = hero + gap;
+    let metrics_y = card_y + details + gap;
+    let cloud_y = metrics_y + metrics + gap;
     [
         Rect::new(0.0, 0.0, w, hero),
-        Rect::new(0.0, hero + settings_gap, w, settings),
-        Rect::new(0.0, hero + settings + settings_gap + gap, w, metrics),
-        Rect::new(0.0, y, w, activity_h),
-        Rect::new(0.0, lower_y, cloud_w, lower),
-        Rect::new((w - side_w).max(0.0), lower_y, side_w, lower),
-        Rect::new(0.0, h - footer, w, footer),
+        Rect::new(0.0, card_y, w, details),
+        Rect::new(0.0, metrics_y, w, metrics),
+        Rect::new(0.0, cloud_y, w, (h - cloud_y).max(0.0)),
     ]
 }
+
 /// The word cloud's least height, its card's heading included, before the dashboard scrolls.
 const MIN_CLOUD: f64 = 180.0;
 
-/// The least height at which the regions give the word cloud `MIN_CLOUD` (and so the activity
-/// chart its own floor). The plots' share grows with the height, so halving finds it.
-fn min_height(width: f64, settings: f64, feed: bool) -> f64 {
-    let cloud = |h: f64| regions(Size::new(width, h), settings, feed)[4].size.height;
-    let (mut low, mut high) = (0.0_f64, 4000.0_f64);
-    if cloud(high) < MIN_CLOUD {
-        return high;
-    }
+fn min_height(width: f64, details: f64) -> f64 {
+    // The header, gaps and metrics grow with the viewport until they reach their caps.
+    let (mut low, mut high) = (MIN_CLOUD, MIN_CLOUD + details + 112.0 + 62.0 + 30.0);
     while high - low > 1.0 {
         let mid = (low + high) / 2.0;
-        if cloud(mid) < MIN_CLOUD {
+        if regions(Size::new(width, mid), details)[3].size.height < MIN_CLOUD {
             low = mid;
         } else {
             high = mid;
@@ -1325,48 +1022,36 @@ fn min_height(width: f64, settings: f64, feed: bool) -> f64 {
     }
     high.ceil()
 }
-impl DashboardLayout {
-    /// The settings form's own height at `width` (nothing builds there off a feed's overview),
-    /// and whether this is a feed's overview.
-    fn measure_sections(
-        &self,
-        cx: &mut dyn LayoutOps,
-        children: &[day::RNode],
-        width: f64,
-    ) -> (f64, bool) {
-        let settings = children.get(1).map_or(0.0, |&child| {
-            cx.measure_child(
-                child,
-                Proposal {
-                    width: Some(width),
-                    height: None,
-                },
-            )
-            .height
-        });
-        (
-            settings,
-            matches!(self.scope.get_untracked(), Scope::Feed(_)),
+
+fn details_height(cx: &mut dyn LayoutOps, children: &[day::RNode], width: f64) -> f64 {
+    children.get(1).map_or(0.0, |&card| {
+        cx.measure_child(
+            card,
+            Proposal {
+                width: Some(width),
+                height: None,
+            },
         )
-    }
+        .height
+    })
 }
+
 impl Layout for DashboardLayout {
     fn measure(&self, cx: &mut dyn LayoutOps, children: &[day::RNode], p: Proposal) -> Size {
         let width = p.width.unwrap_or(680.0);
-        let (settings, feed) = self.measure_sections(cx, children, width);
+        let details = details_height(cx, children, width);
         let size = Size::new(
             width,
-            p.height
-                .unwrap_or_else(|| min_height(width, settings, feed)),
+            p.height.unwrap_or_else(|| min_height(width, details)),
         );
-        for (&child, rect) in children.iter().zip(regions(size, settings, feed)) {
+        for (&child, rect) in children.iter().zip(regions(size, details)) {
             cx.measure_child(child, Proposal::exact(rect.size));
         }
         size
     }
     fn place(&self, cx: &mut dyn LayoutOps, children: &[day::RNode], bounds: Rect) {
-        let (settings, feed) = self.measure_sections(cx, children, bounds.size.width);
-        for (&child, rect) in children.iter().zip(regions(bounds.size, settings, feed)) {
+        let details = details_height(cx, children, bounds.size.width);
+        for (&child, rect) in children.iter().zip(regions(bounds.size, details)) {
             cx.place_child(child, rect);
         }
     }
@@ -1380,7 +1065,7 @@ mod tests {
         (0..n)
             .map(|i| daynews_db::dashboard::CloudWord {
                 word: format!("word{i}{}", "x".repeat(i % 7)),
-                count: (n - i) as u64 * 3,
+                score: (n - i) as u64 * 3,
             })
             .collect()
     }
@@ -1417,67 +1102,52 @@ mod tests {
         }
     }
     #[test]
-    fn dashboard_scrolls_before_the_charts_collapse() {
-        for (width, settings, feed) in [
-            (390.0, 0.0, false),
-            (420.0, 200.0, true),
-            (420.0, 420.0, true),
-            (900.0, 120.0, true),
-            (900.0, 0.0, false),
-        ] {
-            let h = min_height(width, settings, feed);
-            let boxes = regions(Size::new(width, h), settings, feed);
-            assert!(boxes[4].size.height >= MIN_CLOUD, "cloud {:?}", boxes[4]);
-            if feed {
-                assert_eq!(boxes[1].size.height, settings, "settings cut short");
-            } else {
-                assert!(boxes[3].size.height >= 130.0, "activity {:?}", boxes[3]);
+    fn every_overview_keeps_its_refresh_card_and_scrolls_before_the_cloud_collapses() {
+        for width in [280.0, 390.0, 900.0] {
+            // A smart feed's schedule card and individual feed forms at different widths.
+            for details in [76.0, 160.0, 420.0] {
+                let min = min_height(width, details);
+                for height in [min, min + 350.0] {
+                    let [hero, refresh, metrics, cloud] =
+                        regions(Size::new(width, height), details);
+                    assert_eq!(refresh.size.height, details);
+                    assert!(refresh.min_y() > hero.max_y());
+                    assert!(metrics.min_y() > refresh.max_y());
+                    assert!(cloud.min_y() > metrics.max_y());
+                    assert_eq!(cloud.size.width, width);
+                    assert_eq!(cloud.max_y(), height);
+                    assert!(cloud.size.height >= MIN_CLOUD);
+                }
+                assert!(regions(Size::new(width, min - 2.0), details)[3].size.height < MIN_CLOUD);
             }
-            let shorter = regions(Size::new(width, h - 2.0), settings, feed);
-            assert!(
-                shorter[4].size.height < MIN_CLOUD,
-                "{h} is not the least height"
-            );
         }
     }
+
     #[test]
     fn dashboard_regions_fit_small_and_large_viewports_without_overlap() {
-        for (width, height, settings, feed) in [0.0, 280.0, 390.0, 640.0, 1000.0]
+        for (width, height, details) in [0.0, 280.0, 390.0, 640.0, 1000.0]
             .into_iter()
             .flat_map(|w| [0.0, 300.0, 550.0, 800.0, 1200.0].map(move |h| (w, h)))
-            .flat_map(|(w, h)| [(w, h, 0.0, false), (w, h, 96.0, true), (w, h, 400.0, true)])
+            .flat_map(|(w, h)| [(w, h, 76.0), (w, h, 96.0), (w, h, 400.0)])
         {
-            {
-                let boxes = regions(Size::new(width, height), settings, feed);
-                for rect in &boxes {
-                    assert!(rect.origin.x >= 0.0 && rect.origin.y >= 0.0);
-                    assert!(rect.size.width >= 0.0 && rect.size.height >= 0.0);
-                    assert!(rect.origin.x + rect.size.width <= width + 0.0001);
-                    assert!(rect.origin.y + rect.size.height <= height + 0.0001);
-                }
-                for a in 0..boxes.len() {
-                    for b in a + 1..boxes.len() {
-                        let x = (boxes[a].origin.x + boxes[a].size.width)
-                            .min(boxes[b].origin.x + boxes[b].size.width)
-                            - boxes[a].origin.x.max(boxes[b].origin.x);
-                        let y = (boxes[a].origin.y + boxes[a].size.height)
-                            .min(boxes[b].origin.y + boxes[b].size.height)
-                            - boxes[a].origin.y.max(boxes[b].origin.y);
-                        assert!(x <= 0.0001 || y <= 0.0001, "overlapping dashboard regions");
-                    }
+            let boxes = regions(Size::new(width, height), details);
+            for rect in &boxes {
+                assert!(rect.origin.x >= 0.0 && rect.origin.y >= 0.0);
+                assert!(rect.size.width >= 0.0 && rect.size.height >= 0.0);
+                assert!(rect.origin.x + rect.size.width <= width + 0.0001);
+                assert!(rect.origin.y + rect.size.height <= height + 0.0001);
+            }
+            for a in 0..boxes.len() {
+                for b in a + 1..boxes.len() {
+                    let x = (boxes[a].origin.x + boxes[a].size.width)
+                        .min(boxes[b].origin.x + boxes[b].size.width)
+                        - boxes[a].origin.x.max(boxes[b].origin.x);
+                    let y = (boxes[a].origin.y + boxes[a].size.height)
+                        .min(boxes[b].origin.y + boxes[b].size.height)
+                        - boxes[a].origin.y.max(boxes[b].origin.y);
+                    assert!(x <= 0.0001 || y <= 0.0001, "overlapping dashboard regions");
                 }
             }
         }
-    }
-    #[test]
-    fn a_feeds_word_cloud_fills_the_page_below_its_settings() {
-        let size = Size::new(700.0, 900.0);
-        let boxes = regions(size, 260.0, true);
-        for empty in [3, 5, 6] {
-            assert_eq!(boxes[empty].size.height * boxes[empty].size.width, 0.0);
-        }
-        assert_eq!(boxes[4].size.width, size.width);
-        assert_eq!(boxes[4].max_y(), size.height);
-        assert!(boxes[4].min_y() > boxes[2].max_y());
     }
 }

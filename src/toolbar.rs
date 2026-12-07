@@ -410,7 +410,7 @@ fn bottom_bar(list_showing: bool) -> Vec<ToolbarEntry> {
     };
     // NetNewsWire's filter: the icon fills in while the list is filtered, rather than UIKit's
     // selected background, which reads as a pressed square on a bar of plain icons.
-    let filtering = crate::feed_list::FeedList::app().unread_only.get();
+    let filtering = crate::settings::UNREAD_FEEDS_ONLY.get();
     let filter = toolbar_button(
         day::id!(unread_feeds_only),
         if filtering {

@@ -44,7 +44,7 @@ flow:
   # Scope dashboards replace the empty reader. The overview command also opens the
   # content page on compact platforms, whose article list is a separate navigation layer.
   - navigate: { route: "feed:9105033381806695217" }
-  # Keep the publisher link available even when a prior walkthrough marked every story read.
+  # Leave one unread article for the Unread overview when repeating this walkthrough.
   - wait_for: { id: article_row:0 }
   - select: { id: timeline, index: 0 }
   - wait_for: { id: reader_web }
@@ -57,30 +57,21 @@ flow:
   - assert_visible: { id: dashboard_feed_link }
   - assert_visible: { id: dashboard_refresh_now }
   - tap: { id: dashboard_refresh_now }
-  - pause: { secs: 1 } # Let the chart entrance settle before capturing.
+  - pause: { secs: 1 } # Allow the word cloud to load.
   - screenshot: dashboard-feed
   # Smart-feed overview chrome is desktop-only; mobile uses that slot for Settings.
   - navigate: { route: unread, skip_on: [ios-uikit, android-material, harmony-arkui] }
   - toolbar: { item: feed_overview, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - wait_for: { id: dashboard_publisher_chart, skip_on: [ios-uikit, android-material, harmony-arkui] }
+  - wait_for: { id: dashboard_word_cloud, skip_on: [ios-uikit, android-material, harmony-arkui] }
+  - assert_visible: { id: dashboard_refresh_countdown, skip_on: [ios-uikit, android-material, harmony-arkui] }
   - assert_text: { id: dashboard_title, key: nav_all_unread, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - pause: { secs: 1, skip_on: [ios-uikit, android-material, harmony-arkui] } # Let the chart entrance settle before capturing.
+  - pause: { secs: 1, skip_on: [ios-uikit, android-material, harmony-arkui] } # Allow the word cloud to load.
   - screenshot: { name: dashboard-unread, skip_on: [ios-uikit, android-material, harmony-arkui] }
   - assert_missing: { id: dashboard_refresh_now, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - tap: { id: dashboard_publisher:9105033381806695217, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - wait_for: { id: dashboard_word_cloud, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - assert_text: { id: dashboard_title, text: Kitchen Science, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - assert_visible: { id: dashboard_refresh_now, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - navigate: { route: unread, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - toolbar: { item: feed_overview, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - wait_for: { id: dashboard_publisher_chart, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - pause: { secs: 1, skip_on: [ios-uikit, android-material, harmony-arkui] } # Settle the incoming chart before selecting a value.
-  - tap: { id: dashboard_activity_chart, at: [200, 50], skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - screenshot: { name: dashboard-unread-annotation, skip_on: [ios-uikit, android-material, harmony-arkui] }
   - navigate: { route: today, skip_on: [ios-uikit, android-material, harmony-arkui] }
   - toolbar: { item: feed_overview, skip_on: [ios-uikit, android-material, harmony-arkui] }
   - wait_for: { id: dashboard_title, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - pause: { secs: 1, skip_on: [ios-uikit, android-material, harmony-arkui] } # Let the chart entrance settle before capturing.
+  - pause: { secs: 1, skip_on: [ios-uikit, android-material, harmony-arkui] } # Allow the word cloud to load.
   - screenshot: { name: dashboard-today, skip_on: [ios-uikit, android-material, harmony-arkui] }
   - navigate: { route: all }
   - wait_for: { id: article_row:0 }
@@ -167,6 +158,12 @@ flow:
   - pause: { secs: 1 }
   - assert_visible: { id: timeline_empty }
   - screenshot: all-read
+
+  - toolbar: { item: feed_overview }
+  - wait_for: { id: dashboard_summary }
+  - assert_text: { id: dashboard_summary, key: dashboard_empty }
+  - assert_missing: { id: dashboard_word_cloud }
+  - screenshot: empty-unread-overview
 
   # Tag the open article through the Article menu (the prompt is scripted); the tag then
   # scopes the timeline. The route id is the tag name's deterministic hash
@@ -273,13 +270,16 @@ flow:
   - screenshot: { name: settings-reader, window: day.preferences, only_on: [macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui] }
   - screenshot: { name: settings-reader, only_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   # The activity log is device-local and available on native builds.
-  - navigate: { route: settings/activity, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
+  - navigate: { route: settings/accounts, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - nav_back: { only_on: [ios-uikit, android-material, harmony-arkui] }
-  - tap: { id: prefs_group:activity, only_on: [ios-uikit, android-material, harmony-arkui] }
+  - tap: { id: prefs_group:accounts, only_on: [ios-uikit, android-material, harmony-arkui] }
+  - tap: { id: dav_activity, skip_on: [web-dom] }
   - wait_for: { id: activity_list, skip_on: [web-dom] }
   - assert_visible: { id: activity_errors, skip_on: [web-dom] }
-  - screenshot: { name: settings-activity, window: day.preferences, only_on: [macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui] }
+  - screenshot: { name: settings-activity, window: webdav.activity, only_on: [macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui] }
   - screenshot: { name: settings-activity, only_on: [ios-uikit, android-material, harmony-arkui] }
+  - close_window: { window: webdav.activity, only_on: [macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui] }
+  - toolbar: { item: activity_done, only_on: [ios-uikit, android-material, harmony-arkui] }
   - close_window: { window: day.preferences, only_on: [ios-uikit, android-material, harmony-arkui, macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui, web-dom] }
 
   # The toolbar's sidebar toggle hides the pane and brings it back.
@@ -341,9 +341,9 @@ flow:
   - toolbar: { item: star, on: true }
   - navigate: { route: starred }
   - toolbar: { item: feed_overview, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - wait_for: { id: dashboard_publisher_chart, skip_on: [ios-uikit, android-material, harmony-arkui] }
+  - wait_for: { id: dashboard_word_cloud, skip_on: [ios-uikit, android-material, harmony-arkui] }
   - assert_text: { id: dashboard_title, key: nav_starred, skip_on: [ios-uikit, android-material, harmony-arkui] }
-  - pause: { secs: 1, skip_on: [ios-uikit, android-material, harmony-arkui] } # Let the chart entrance settle before capturing.
+  - pause: { secs: 1, skip_on: [ios-uikit, android-material, harmony-arkui] } # Allow the word cloud to load.
   - screenshot: { name: dashboard-starred, skip_on: [ios-uikit, android-material, harmony-arkui] }
   - navigate: { route: all }
   - select: { id: timeline, index: 0 }

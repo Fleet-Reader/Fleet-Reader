@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The device's activity journal, shared by foreground refresh and scheduled work.
-use crate::{res, theme};
+use crate::res;
+// Compatibility with the crates.io lock until the shared viewer is published.
+#[cfg(not(shared_webdav_activity))]
+mod viewer;
 use day::prelude::*;
+#[cfg(shared_webdav_activity)]
+use day_piece_webdav_settings::activity as viewer;
 use daynews_core::activity::{self, Entry};
 
-pub fn page() -> impl Piece {
-    let errors_only = Signal::new(false);
+pub fn button_row() -> day_piece_settings::Row {
+    viewer::button_row(res::str::activity_log(), page)
+}
+
+fn page(sheet: Option<Signal<bool>>) -> impl Piece {
     let entries = Signal::new(Vec::<Entry>::new());
     let failed = Signal::new(false);
     let loaded = Signal::new(false);
@@ -31,112 +39,66 @@ pub fn page() -> impl Piece {
     });
     day::reactive::Scope::current().on_cleanup(move || refresh.abort());
 
-    let visible = Memo::new(move || {
-        let filter = errors_only.get();
-        entries.with(|rows| {
-            rows.iter()
-                .filter(|e| !filter || matches!(e.outcome.as_str(), "error" | "expired"))
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-    });
-    // Settings provides one scrolling container on the phone and a content-sized panel
-    // on Mac. Render a bounded page into it so a nested list never collapses to zero.
-    const PAGE_SIZE: usize = 25;
-    let page = Signal::new(0usize);
-    day::reactive::watch(move || errors_only.get(), move |_, _| page.set(0));
-    let last_page = move || visible.with(|rows| rows.len().saturating_sub(1) / PAGE_SIZE);
-    let current_page = move || page.get().min(last_page());
-    column((
-        row((
-            labeled(
-                res::str::activity_errors(),
-                toggle(errors_only).id(day::id!(activity_errors)),
-            ),
-            spacer(),
-            button(res::str::activity_copy())
-                .id(day::id!(activity_copy))
-                .enabled(move || visible.with(|rows| !rows.is_empty()))
-                .action(move || {
-                    let text = visible.with(|rows| {
-                        rows.iter()
-                            .map(|e| {
-                                [headline(e), context(e), e.detail.clone()]
-                                    .into_iter()
-                                    .filter(|line| !line.is_empty())
-                                    .collect::<Vec<_>>()
-                                    .join("\n")
-                            })
-                            .collect::<Vec<_>>()
-                            .join("\n\n")
-                    });
-                    let _ = day::clipboard::set_text(&text);
-                }),
-        ))
-        .spacing(Space::M),
-        when(
-            move || failed.get(),
-            || label(res::str::activity_load_failed()),
-        ),
-        when(
-            move || loaded.get() && !failed.get() && visible.with(Vec::is_empty),
-            move || {
-                label(move || {
-                    if errors_only.get() {
-                        res::str::activity_no_errors().format()
-                    } else {
-                        res::str::activity_empty().format()
-                    }
+    viewer::log(
+        move || {
+            entries.with(|rows| {
+                rows.iter()
+                    .map(|e| viewer::Entry {
+                        id: e.id,
+                        level: match e.outcome.as_str() {
+                            "error" => viewer::Level::Error,
+                            "expired" => viewer::Level::Warning,
+                            "completed" | "updated" => viewer::Level::Success,
+                            _ => viewer::Level::Info,
+                        },
+                        headline: headline(e),
+                        context: context(e),
+                        detail: detail(e),
+                    })
+                    .collect()
+            })
+        },
+        loaded,
+        failed,
+        viewer::Labels {
+            title: res::str::activity_log(),
+            done: res::str::activity_done(),
+            details: res::str::activity_entry_details(),
+            errors: res::str::activity_errors(),
+            copy: res::str::activity_copy(),
+            load_failed: res::str::activity_load_failed(),
+            no_errors: res::str::activity_no_errors(),
+            empty: res::str::activity_empty(),
+        },
+        sheet,
+    )
+}
+
+fn detail(entry: &Entry) -> String {
+    let mut lines = Vec::new();
+    if let Some(m) = &entry.metrics {
+        lines.push(
+            res::str::activity_sync_transfer(res::str::ActivitySyncTransfer {
+                elapsed: m.elapsed_ms as f64,
+                sent: m.sent_bytes as f64,
+                received: m.received_bytes as f64,
+            })
+            .format(),
+        );
+        if let (Some(uploaded), Some(downloaded)) = (m.uploaded, m.downloaded) {
+            lines.push(
+                res::str::activity_sync_records(res::str::ActivitySyncRecords {
+                    uploaded: uploaded as f64,
+                    downloaded: downloaded as f64,
                 })
-            },
-        ),
-        each(
-            items(
-                move || {
-                    let start = current_page() * PAGE_SIZE;
-                    visible.with(|rows| rows.iter().skip(start).take(PAGE_SIZE).cloned().collect())
-                },
-                |e: &Entry| e.id,
-            ),
-            |slot: ItemSlot<Entry, i64>| {
-                column((
-                    label(move || slot.field(headline)),
-                    label(move || slot.field(context))
-                        .font(Font::Caption)
-                        .color(theme::TEXT_MUTED),
-                    when(
-                        move || slot.field(|e| !e.detail.is_empty()),
-                        move || label(move || slot.field(|e| e.detail.clone())).font(Font::Caption),
-                    ),
-                ))
-                .align(HAlign::Leading)
-                .grow(Dimension::Width)
-            },
-        ),
-        when(
-            move || last_page() > 0,
-            move || {
-                row((
-                    button(res::str::activity_newer())
-                        .id(day::id!(activity_newer))
-                        .enabled(move || current_page() > 0)
-                        .action(move || page.set(current_page().saturating_sub(1))),
-                    spacer(),
-                    button(res::str::activity_older())
-                        .id(day::id!(activity_older))
-                        .enabled(move || current_page() < last_page())
-                        .action(move || page.set((current_page() + 1).min(last_page()))),
-                ))
-                .grow(Dimension::Width)
-            },
-        ),
-    ))
-    .spacing(Space::S)
-    .padding(Space::M)
-    // AppKit fits its preferences window before the first journal read finishes.
-    .min_height(if cfg!(feature = "appkit") { 320.0 } else { 0.0 })
-    .grow(Dimension::Width)
-    .id(day::id!(activity_list))
+                .format(),
+            );
+        }
+    }
+    if !entry.detail.is_empty() {
+        lines.push(entry.detail.clone());
+    }
+    lines.join("\n")
 }
 
 fn headline(entry: &Entry) -> String {

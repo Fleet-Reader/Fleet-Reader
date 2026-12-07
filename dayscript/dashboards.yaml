@@ -2,6 +2,7 @@
 name: fleet-reader-dashboards
 description: Feed and smart-feed dashboards, refresh forecast, themes and returning to reading.
 flow:
+  - dialog_mode: { mode: scripted }
   # On a phone or the web the section is a root list of groups: open it and tap the group's
   # row (`settings/<group>` is the desktop window's route to a tab).
   - navigate: { route: settings/articles, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
@@ -22,7 +23,7 @@ flow:
   - select: { id: theme_picker, index: 0, only_on: [macos-appkit, ios-uikit] }
   - close_window: { window: day.preferences, only_on: [ios-uikit, android-material, harmony-arkui, macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui] }
   - navigate: { route: 'feed:9105033381806695217' }
-  # Keep the publisher link available even when a prior walkthrough marked every story read.
+  # Leave one unread article for the Unread overview when repeating this script.
   - wait_for: { id: article_row:0 }
   - select: { id: timeline, index: 0 }
   - wait_for: { id: reader_web }
@@ -37,7 +38,6 @@ flow:
   - tap: { id: dashboard_refresh_now }
   # A feed's overview has no activity chart: its schedule sits in its settings card, and the
   # word cloud takes the rest of the page.
-  - assert_missing: { id: dashboard_activity_chart }
   - assert_visible: { id: dashboard_word_cloud }
   - assert_visible: { id: dashboard_refresh_countdown }
   # Unsubscribe asks first; cancelling keeps the feed and its overview.
@@ -46,32 +46,23 @@ flow:
   - respond: { button: 0 }
   - assert_not_presented:
   - assert_text: { id: dashboard_title, text: Kitchen Science }
-  - pause: { secs: 1 } # Let the chart entrance settle before capturing.
+  - pause: { secs: 1 } # Allow the word cloud to load.
   - screenshot: dashboard-feed-light
   - pause: { secs: 2 }
   - screenshot: dashboard-feed-countdown
   - navigate: { route: unread }
   - toolbar: { item: feed_overview }
-  - wait_for: { id: dashboard_publisher_chart }
+  - wait_for: { id: dashboard_word_cloud }
+  - assert_visible: { id: dashboard_refresh_countdown }
   - assert_text: { id: dashboard_title, key: nav_all_unread }
-  - pause: { secs: 1 } # Let the chart entrance settle before capturing.
+  - pause: { secs: 1 } # Allow the word cloud to load.
   - screenshot: dashboard-unread
   - assert_missing: { id: dashboard_refresh_now }
-  - tap: { id: dashboard_publisher:9105033381806695217 }
-  - wait_for: { id: dashboard_word_cloud }
-  - assert_text: { id: dashboard_title, text: Kitchen Science }
-  - assert_visible: { id: dashboard_refresh_now }
-  - navigate: { route: unread }
-  - toolbar: { item: feed_overview }
-  - wait_for: { id: dashboard_publisher_chart }
-  - pause: { secs: 1 } # Settle the incoming chart before selecting a value.
-  - tap: { id: dashboard_activity_chart, at: [200, 50] }
-  - screenshot: dashboard-unread-annotation
   - navigate: { route: today }
   - toolbar: { item: feed_overview }
   - wait_for: { id: dashboard_title }
   - assert_text: { id: dashboard_title, key: nav_today }
-  - pause: { secs: 1 } # Let the chart entrance settle before capturing.
+  - pause: { secs: 1 } # Allow the word cloud to load.
   - screenshot: dashboard-today
   - navigate: { route: all }
   - select: { id: timeline, index: 0 }
@@ -81,7 +72,7 @@ flow:
   - toolbar: { item: feed_overview }
   - wait_for: { id: dashboard_title }
   - assert_text: { id: dashboard_title, key: nav_starred }
-  - pause: { secs: 1 } # Let the chart entrance settle before capturing.
+  - pause: { secs: 1 } # Allow the word cloud to load.
   - screenshot: dashboard-starred
   - navigate: { route: settings/general, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - navigate: { route: settings, only_on: [web-dom] }
@@ -93,7 +84,7 @@ flow:
   - navigate: { route: 'feed:9105033381806695217' }
   - toolbar: { item: feed_overview }
   - wait_for: { id: dashboard_word_cloud }
-  - pause: { secs: 1 } # Let the chart entrance settle before capturing.
+  - pause: { secs: 1 } # Allow the word cloud to load.
   - screenshot: dashboard-feed-dark
   - navigate: { route: settings/general, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - navigate: { route: settings, only_on: [web-dom] }
@@ -104,10 +95,11 @@ flow:
   - close_window: { window: day.preferences, only_on: [ios-uikit, android-material, harmony-arkui, macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui] }
   - navigate: { route: all }
   - toolbar: { item: feed_overview }
-  - wait_for: { id: dashboard_publisher_chart }
-  - pause: { secs: 1 } # Let the chart entrance settle before capturing.
+  - wait_for: { id: dashboard_word_cloud }
+  - pause: { secs: 1 } # Allow the word cloud to load.
   - screenshot: dashboard-library
   - select: { id: timeline, index: 0 }
   - wait_for: { id: reader_web }
   - assert_missing: { id: feed_dashboard }
   - toolbar: { item: star, on: false }
+  - dialog_mode: { mode: native }

@@ -117,7 +117,7 @@ The synchronous database API is still used by the headless store tests and the w
 
 ## Coordinating publisher refresh with WebDAV
 
-Native Refresh first joins or starts one day-sync pass, waits at most ten seconds, then
+Native Refresh joins any in-flight day-sync pass or starts one if due (always for manual refresh), waits at most ten seconds for that pass, then
 selects active subscriptions from the database worker and fetches publishers (at most four
 concurrently). The selection happens after the wait: newly received subscriptions enter the
 same refresh, and removed subscriptions are excluded. Each queued fetch rechecks that its
@@ -138,12 +138,13 @@ Automatic polling and foreground activation respect per-feed due times, the sele
 interval, and sync retry backoff. Manual Refresh may explicitly retry sync, but preserves an
 account's paused state. With no due publishers, the minute scheduler does not initiate a sync
 pass. Independent lightweight state sync still publishes reading/subscription edits and checks
-for remote changes. Edits made during a pass retain their follow-up request; a successful pass
-with deferred work schedules another attempt, while failed attempts retain server backoff.
+for remote changes. Automatic attempts share a per-device interval (15 minutes by default), measured
+from the previous completion across launches. The next due pass picks up intervening edits and
+deferred work. Longer server retry delays take precedence.
 
 Regression coverage lives in `native/refresh/tests.rs` and `native/webdav.rs`: real SQLite
 replicas exercise subscription changes and retained article choices; controlled futures cover
-joining a pass, timeout, late completion, failure, and preserving follow-up requests.
+joining a pass, timeout, late completion, failure, and the automatic deadline.
 
 ## Account synchronization
 
@@ -351,9 +352,8 @@ dashboard exposes independent inline and auto-load overrides, persisted by stabl
 Day preferences. Feeds without overrides
 inherit the defaults, and changes propagate across windows. Selection changes/disposal retain
 the cancellation and stale-response checks above. The feed controls sit under the feed's name
-as one aligned form (Day's `form` and `labeled` in a grid: two columns, one on a compact
-width), and the dashboard's chart space contracts to make room for it inside the fixed
-viewport.
+in a two-column form that uses one column at compact widths. The word cloud fills the space
+below the article metrics.
 
 NetNewsWire uses signed Feedbin extraction requests with a client ID and secret; no unauthenticated
 or User-Agent-whitelist integration is provided. Feedbin access requires credentials authorized
@@ -543,11 +543,10 @@ feed/home/icon URLs; source changes invalidate queued results. Batched publicati
 sidebar rebuild for every individual image. Untrusted responses and decoded image dimensions
 are bounded. Successful thumbnails remain visible after transient rediscovery errors.
 AppKit/UIKit display absolute-file icons in original color; generated bundled RSS symbols
-remain the fallback. `feed_list` owns the persistent unread-only signal used by both the
-menu and toolbar. Filtering changes visible subscription rows, not the scene's article scope.
-The app-wide signal binds to `news.feeds.unread_only` before the sidebar reads it, restoring
-and saving both boolean states. `feed_list::tests::unread_filter_survives_process_restart`
-checks enabled and disabled restoration in separate processes.
+remain the fallback. The sidebar, toolbar, Feed menu and Settings → Feeds share the
+`news.feeds.unread_only` preference. Opening a caught-up publisher or subscribing to an empty
+feed temporarily reveals that one row in the requesting window. Leaving the feed or changing
+the filter clears the exception. The saved filter applies on every launch.
 
 
 ## Worker migration validation (2026-10-01)
@@ -687,44 +686,38 @@ Regression coverage lives in daynews-db polling/store tests and the grouped-feed
 
 ### Scope dashboards
 
-An unselected reader is a native viewport-sized dashboard built from day-piece-charts.
-Individual feeds show one settings card under the hero: the form (name, collection, inline and
-auto-load reader modes, reader script, site data), the feed's automatic-refresh schedule and
-countdown, and Refresh Now and Unsubscribe… (which confirms first). Article, unread, reading-time
-and contributor counts follow, and the word cloud fills the rest of the page; a feed's overview
-has no activity chart, publisher donut or separate forecast card.
-Today shows local-hour arrivals; Unread emphasizes backlog age; Starred maps the saved
-collection over publication time. Smart-feed dashboards set the word cloud beside a publisher
-donut and counts.
-Publisher legend links select their feed in the sidebar and navigate to its overview; hovering
-a link highlights its row and matching donut segment. Publisher navigation reopens the detail
-layer after the scope change, including on compact mobile stacks. The donut and legend
-share a horizontal region with reserved widths; legend rows cannot consume the donut
-height in a short CI capture window. Stable feed IDs keep identically named
-publishers separate. The shared day-piece-charts interaction grammar binds the legend and donut to one
-series-projected point parameter. Conditional opacity provides hover emphasis; registered
-link handlers select a publisher from either surface, with pointer cursors on its hit target. Publication plots offer date/count guides through composable Inspect bindings.
-These readouts use the plotted metadata without further database queries.
+An unselected reader shows the overview for its current scope. Every overview places the
+refresh card directly below the title, followed by article metrics and a full-width word cloud.
+For smart feeds the card shows the automatic refresh cadence, next check, countdown and policy.
+Individual feeds include their schedule in the settings card alongside the feed name, collection,
+reader modes and script, site data, Refresh Now and Unsubscribe. Unsubscribe asks for confirmation.
+The metrics show article count, unread count, estimated reading time and either contributing
+publishers for a group or named authors for an individual feed.
 
-The word cloud counts the scope's words straight from the search index: an `fts5vocab`
-instance table over `articles_fts` (`articles_fts_terms`, created at open on the writable
-connection, since the worker reads on a read-only one) lists each title and summary term with
-its article, and one SQL statement counts them per feed. A term in more than half of a feed's
-articles (a feed of eight or more) is that feed's boilerplate, "Comments URL" under every link
-an aggregator posts, and does not count for it. Stopwords come from the vendored stopwords-iso
+The word cloud ranks words within the selection. The search indexes supply titles, descriptions,
+and distinct visible body words. A word earns 4 points per article, 12 more for a title mention
+and 8 more for a description mention. Repeated title or description mentions add one point each,
+up to three per article. Within a feed, additional articles carry two-thirds the weight of its
+strongest article for that word. Repetition of the description in the body earns no extra points.
+In feeds of eight or more selected articles, words in over half of them are treated as boilerplate
+unless they also appear in a headline. Stopwords come from the vendored stopwords-iso
 lists (`crates/daynews-db/data/stopwords/README.md`): every language whose list covers at least a
 quarter as much of the top terms as the best match, falling back to the reader's language, plus
 HTML leftovers. The index folds case and accents, so each kept term is shown in its most common
-original spelling from the scope's titles and summaries, lowercase when that is seen a third as
-often as the top spelling ("école", but "NASA"). The app caches clouds by scope, local day,
-article count and language, so read marks and rebuilt overviews never recount. The layout is
+original spelling from the selected articles, lowercase when that is seen a third as
+often as the top spelling ("école", but "NASA"). Metrics and the cloud use the same articles from subscribed feeds. Clouds are cached
+by the exact article IDs and language. Marking the last unread article read clears the cloud
+immediately when the overview updates, without searching the index. The layout is
 Wordle's (and d3-cloud's): words largest first along an Archimedean spiral stretched to the
-card, type size by the square root of the count, the whole cloud shrinking until its larger
+card, type size by the square root of the normalized score, the whole cloud shrinking until its larger
 words fit. Settings ▸ Articles chooses across and up (the default: two words in five upright,
 each trying both directions at every step) or across only, and the face: the system's, weighted
 by size, or one of nine bundled display faces from Google Fonts
 (`resource/fonts/licenses/README.md`). Choosing a word fills the search field with it, which
-searches the selected feed or smart feed; a phone returns to the list to show the results.
+searches the selected feed or smart feed; a phone returns to the list to show the results. With keywords selected,
+one parameterized SQLite statement materializes the matching article IDs for the scope, then
+checks the displayed candidates against metadata and body FTS posting lists. Unavailable words
+dim in place. Selected words can always be removed. The initial cloud needs no availability query.
 
 A search matches article bodies by id: a body shares its article's id, so the body index's
 matches are an id list SQLite builds once (`Pred::Raw`), where crossing the `body` relation
@@ -738,47 +731,30 @@ overview, New Feed and Group by Feeds sit over the article list. AppKit folds th
 search item into a magnifier whenever the sidebar's part of the toolbar holds more than two
 items beside its toggle, however much room the rest has (measured on macOS 26 with a plain
 `NSSearchToolbarItem`), so the light sidebar part keeps the native field open.
-All plots describe the full selected scope, independently of the 500-row timeline window
-and search. Empty scopes display honest zeroes rather than synthetic chart data. The Feed
-overview toolbar action makes dashboards reachable on compact navigation stacks and lets
-a reader return from an article to its overview. Selecting an article disposes the dashboard.
+Dashboard metrics and word weights describe the full selected scope independently of the
+500-row timeline window and search. The Feed overview toolbar action opens the dashboard on
+compact navigation stacks and returns to it from an article. Selecting an article disposes
+the dashboard.
 
-Native dashboard projections live on the existing database worker; browser projections use
-the existing OPFS transport. Word counts are computed at article import and backfilled once
-for older rows in batches of 128, with an indexed nullable metric. Charts never fetch bodies.
+Native dashboard projections run on the database worker. The browser uses the existing OPFS
+transport. Word counts are computed at import and backfilled for older rows in batches of 128.
+Reading time is estimated at 240 words per minute of visible stored article text.
 A per-dashboard cache keyed by article-store version, scope and local day reuses article
-aggregates when a conditional feed check changes only scheduling metadata. Feed deadlines
-continue to update. The dashboard owns a scope-lifetime one-second clock for countdown text;
-ordinary countdown ticks perform no SQL or HTTP work. A local-midnight change refreshes
-the projection once so Today and age bins stay current. Publication bins use host-local
-time, and axes, numbers,
-units, headings and countdown components use generated localized accessors. Reading time
-is an estimate at 240 words/minute, measured from stored article text, not a downloaded full
-web page; HTML markup and scripts are excluded from the word estimate.
+aggregates when a conditional feed check changes only scheduling metadata. A one-second clock
+updates the countdown, and a local-midnight change refreshes Today. The overview uses generated
+localized accessors for numbers, dates and countdowns.
 
-The layout divides the offered content bounds among header, metrics, three flexible chart
-cards and forecast. It has no scroll container, and layout never writes reactive state.
-As the viewport shrinks, the header, metrics and forecast yield more space to the chart
-cards. This keeps their flexible plots from collapsing after titles and padding consume
-the available height, as seen in CI's small desktop windows and Android tablet layout.
-The hero description stays on one line so its title and actionable site URL both remain
-visible in compact panes, including Harmony's phone layout.
-Length distributions use horizontal bars to keep bucket labels readable in narrow panes;
-day-piece-charts thins colliding axis labels against measured text bounds. Charts use its
-built-in spring transitions for initial appearance and incoming metadata, growing bars,
-areas and wedges from their baselines and blending heat-map colors. Countdown ticks do not
-restart chart transitions. Walkthrough captures wait for the entrance to settle. Very small panes
-necessarily compress chart detail. Vector glyphs use generated resources
-and theme tint; charts use Day's common canvas implementation and light/dark chrome.
+The layout measures the refresh card at the available width and gives the remaining height to
+the word cloud. Short viewports scroll once the cloud reaches its minimum height. The feed
+description stays on one line to leave room for the title and site URL on compact screens.
 Group by Feeds defaults on when no preference is present; explicit off remains respected.
 Floating group headings use a translucent theme-tinted surface, rounded border and a tinted
 vector fallback when the publication has no icon.
 
 Refresh Now appears on individual feed dashboards, in the settings card, and refreshes only
-that feed. Smart-feed overviews do not offer this single-source action. The button disables while a refresh is active and the
-forecast updates from the resulting stored scheduling metadata. Card borders use nested
-background layers, not foreground canvases, so native mouse hit testing reaches controls
-and interactive charts. DayScript taps dispatch actions directly and do not test occlusion.
+that feed. The button disables during a refresh. The forecast updates from the resulting
+scheduling metadata. Card borders share the native surface beneath their controls so taps
+reach those controls.
 
 Refresh forecasts use the exact adaptive interval function and persisted next-poll / retry
 deadlines. Fixed timers expose their next tick; manual mode reports that no check is scheduled.

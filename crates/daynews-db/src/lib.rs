@@ -207,13 +207,30 @@ pub struct Article {
 #[derive(Model, Clone, Default, PartialEq, Debug)]
 #[model(
     table = "article_bodies",
-    fts("content_html", tokenize = "unicode61 remove_diacritics 2")
+    fts(
+        "content_html",
+        "cloud_words",
+        tokenize = "unicode61 remove_diacritics 2"
+    )
 )]
 pub struct ArticleBody {
     #[model(id)]
     pub id: u64,
     pub article: One<Article>,
     pub content_html: String,
+    /// Distinct visible words used by the cloud. Older databases fill this on first open.
+    pub cloud_words: Option<String>,
+}
+
+impl ArticleBody {
+    fn new(article: u64, html: String) -> Self {
+        Self {
+            id: article,
+            article: One::to(article),
+            cloud_words: Some(dashboard::body_cloud_words(&html)),
+            content_html: html,
+        }
+    }
 }
 
 #[derive(Model, Clone, Default, PartialEq, Debug)]
@@ -384,13 +401,16 @@ impl ArticleFilter {
                 // Each selected word can match either index. For example, one can be in
                 // the title and another in the body of the same article.
                 for word in words {
-                    let escaped = word.replace('"', "\"\"");
-                    fetch = fetch.filter(search_index_match(format!("\"{escaped}\"")));
+                    fetch = fetch.filter(search_index_match(exact_fts_word(word)));
                 }
                 fetch
             }
         }
     }
+}
+
+fn exact_fts_word(word: &str) -> String {
+    format!("\"{}\"", word.replace('"', "\"\""))
 }
 
 /// Turn user text into an FTS5 query. Everything is quoted as a phrase and the last token gets
@@ -494,6 +514,7 @@ impl Db {
         let container = ModelContainer::open(traced(driver), models)?;
         let db = Db { container };
         db.backfill_word_counts()?;
+        db.backfill_body_cloud_words()?;
         // The search index's vocabulary, for the dashboard's word cloud (`Db::word_cloud`): a
         // virtual table that stores nothing of its own, only lists the index's terms with the
         // articles they occur in. Created here, on the writable connection, because the
@@ -507,6 +528,11 @@ impl Db {
             conn.execute(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts_terms \
                  USING fts5vocab(articles_fts, instance)",
+                &[],
+            )?;
+            conn.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS article_bodies_fts_terms \
+                 USING fts5vocab(article_bodies_fts, instance)",
                 &[],
             )
         })?;
@@ -534,6 +560,34 @@ impl Db {
             self.container.save()?;
         }
         Ok(())
+    }
+
+    fn backfill_body_cloud_words(&self) -> Result<(), DbError> {
+        loop {
+            let mut missing = Vec::new();
+            self.container.try_with_connection(|conn| {
+                conn.query(
+                    "SELECT id FROM article_bodies WHERE cloud_words IS NULL LIMIT 128",
+                    &[],
+                    &mut |row| {
+                        if let Ok(id) = row.get(0).as_int() {
+                            missing.push(id as u64);
+                        }
+                    },
+                )
+            })?;
+            if missing.is_empty() {
+                return Ok(());
+            }
+            for id in missing {
+                if let Some(body) = self.container.try_get::<ArticleBody>(id)? {
+                    body.cloud_words().write(Some(dashboard::body_cloud_words(
+                        &body.content_html().peek(),
+                    )));
+                }
+            }
+            self.container.save()?;
+        }
     }
 
     // ---- feeds & folders ------------------------------------------------------------------
@@ -1113,11 +1167,7 @@ impl Db {
                 ..Default::default()
             });
             if let Some(html) = item.content_html.clone().filter(|h| !h.is_empty()) {
-                self.container.insert(ArticleBody {
-                    id: *id,
-                    article: One::to(*id),
-                    content_html: html,
-                });
+                self.container.insert(ArticleBody::new(*id, html));
             }
             added += 1;
         }

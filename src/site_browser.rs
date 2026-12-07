@@ -79,27 +79,63 @@ pub fn show_article_feed_dashboard() {
 }
 /// Open a sidebar publisher's overview, regardless of the current article or scope.
 pub fn show_feed_dashboard(feed: u64) {
-    let scene = daynews_core::scene();
+    let Some(sidebar) = FeedSelection::current() else {
+        return;
+    };
+    let scene = sidebar.scene;
     batch(|| {
-        if crate::feed_list::FeedList::app()
-            .unread_only
-            .get_untracked()
-            && daynews_core::state()
-                .feeds
-                .with_untracked(|feeds| feeds.iter().any(|f| f.id == feed && f.unread == 0))
-        {
-            crate::feed_list::toggle();
-        }
-        daynews_core::select_scope(daynews_db::Scope::Feed(feed));
-        navigate(&format!("feed:{feed}"));
+        sidebar.select_feed(feed);
         scene.article.set(None);
         day::reactive::at_turn_end(move || scene.reader_open.set(true));
     });
 }
 #[derive(Clone, Copy)]
 pub struct FeedSelection {
+    owner: day::reactive::Scope,
     pub section: Signal<Option<String>>,
     pub scene: daynews_core::NewsScene,
+    /// A caught-up feed explicitly opened in this window stays visible until navigation leaves it.
+    pub revealed: Signal<Option<u64>>,
+}
+impl Ambient for FeedSelection {
+    fn create() -> Self {
+        let section: Signal<Option<String>> = Signal::new(Some(crate::OPENING_SECTION.into()));
+        let revealed: Signal<Option<u64>> = Signal::new(None);
+        watch(
+            move || section.get(),
+            move |key, _| {
+                if key.as_deref().and_then(crate::feed_of_key) != revealed.get_untracked() {
+                    revealed.set_if_changed(None);
+                }
+            },
+        );
+        crate::settings::UNREAD_FEEDS_ONLY.watch(move |_| revealed.set_if_changed(None));
+        Self {
+            section,
+            scene: daynews_core::scene(),
+            owner: day::reactive::Scope::current(),
+            revealed,
+        }
+    }
+}
+impl FeedSelection {
+    pub fn current() -> Option<Self> {
+        Self::try_ambient().or_else(Self::focused)
+    }
+
+    pub fn select_feed(self, feed: u64) {
+        let hidden = crate::settings::UNREAD_FEEDS_ONLY.get_untracked()
+            && daynews_core::state()
+                .feeds
+                .with_untracked(|feeds| feeds.iter().any(|f| f.id == feed && f.unread == 0));
+        batch(|| {
+            self.revealed.set_if_changed(hidden.then_some(feed));
+            // Set the sidebar binding directly. A newly revealed row may not be mounted yet.
+            self.section.set_if_changed(Some(format!("feed:{feed}")));
+            self.owner
+                .enter(|| daynews_core::select_scope(daynews_db::Scope::Feed(feed)));
+        });
+    }
 }
 impl Binding<Option<String>> for FeedSelection {
     fn read(&self) -> Option<String> {

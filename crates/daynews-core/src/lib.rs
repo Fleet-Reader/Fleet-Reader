@@ -16,3 +16,15 @@ pub use legacy::*;
 
 /// The library's file name in the app's data directory ([`store_dir`]).
 pub const LIBRARY: &str = "library.db";
+
+/// Only the selected article identities affect the vocabulary. Changes to polling metadata
+/// or to read marks outside All Unread can leave a count in progress.
+fn cloud_members(
+    data: day_reactive::Signal<Option<daynews_db::dashboard::Dashboard>>,
+) -> day_reactive::Memo<Option<std::sync::Arc<[i64]>>> {
+    day_reactive::Memo::new(move || {
+        data.with(|snapshot| snapshot.as_ref().map(|d| d.article_ids.clone()))
+    })
+}
+
+type CloudKey = (std::sync::Arc<[i64]>, String);

@@ -37,9 +37,10 @@ flow:
   - screenshot: dashboard-single-refresh
   - navigate: { route: all }
   - toolbar: { item: feed_overview }
-  - wait_for: { id: dashboard_publisher_chart }
+  - wait_for: { id: dashboard_refresh_countdown }
   - assert_missing: { id: dashboard_refresh_now }
-  - tap: { id: dashboard_publisher:8512098384262059532 }
+  - navigate: { route: 'feed:8512098384262059532' }
+  - toolbar: { item: feed_overview }
   - wait_for: { id: dashboard_word_cloud }
   - assert_visible: { id: dashboard_refresh_now }
   - navigate: { route: settings/feeds, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }

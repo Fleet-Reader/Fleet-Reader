@@ -361,8 +361,8 @@ pub fn timeline_pane() -> impl Piece {
             },
         ),
         divider(),
-        // Rebuild just the native list when its display geometry changes; selection is
-        // restored from the scene's stable article ID by the existing two-way binding.
+        // AppKit keeps the native table's scroll position when its rows change. Give each
+        // new scope a fresh table while retaining the current table on ordinary updates.
         keyed(
             move || {
                 Some((
@@ -370,9 +370,10 @@ pub fn timeline_pane() -> impl Piece {
                     crate::settings::LIST_SCALE.get().round() as usize,
                     st.group_by_feed.get(),
                     crate::subscriptions::library_is_empty(),
+                    cfg!(feature = "appkit").then(|| sc.scope.get()),
                 ))
             },
-            move |&(lines, percent, grouped, first_run)| {
+            move |&(lines, percent, grouped, first_run, _scope)| {
                 let scale = percent as f64 / 100.0;
                 if first_run {
                     // No list to show yet: the offer is longer than a phone's screen, so it
@@ -493,8 +494,15 @@ fn timeline_rows(
                         daynews_core::open_article(id);
                     }
                 })
-                .on_selection(|keys| {
-                    if keys.is_empty() {
+                .on_selection(move |keys| {
+                    // AppKit can clear its table selection while replacing the rows. Only
+                    // deselect an article that actually belongs to this timeline.
+                    if keys.is_empty()
+                        && let Some(id) = sc.selected.get_untracked()
+                        && sc
+                            .articles
+                            .with_untracked(|rows| rows.iter().any(|row| row.id == id))
+                    {
                         crate::site_browser::show_article_feed_dashboard();
                     }
                 })

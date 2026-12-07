@@ -53,4 +53,17 @@ flow:
   - web_eval: { id: reader_web, script: 'document.getElementById("reader-title").textContent', text: complete }
   - web_eval: { id: reader_web, script: 'scrollY', text: '0' }
   - screenshot: reader-selected-top
+  # A Mac reader can change articles while the outgoing viewport is still moving.
+  - web_eval: { id: reader_web, script: 'window.scrollTo({ top: 3000, behavior: "smooth" }); "started"', text: started, only_on: [macos-appkit] }
+  - web_eval: { id: reader_web, script: 'scrollY > 0', text: 'true', only_on: [macos-appkit] }
+  - menu: { id: next_article, only_on: [macos-appkit] }
+  - web_eval: { id: reader_web, script: 'document.getElementById("reader-title").textContent', text: slow, only_on: [macos-appkit] }
+  - pause: { secs: 0.5, only_on: [macos-appkit] }
+  - web_eval: { id: reader_web, script: 'scrollY', text: '0', only_on: [macos-appkit] }
+  # Marking the same article unread keeps the live document and its scroll offset.
+  - web_eval: { id: reader_web, script: 'window.scrollTo(0, 900); window.readScrollMarker = "same article"', text: 'same article', only_on: [macos-appkit] }
+  - web_eval: { id: reader_web, script: 'scrollY === 900', text: 'true', only_on: [macos-appkit] }
+  - toolbar: { item: read, on: false, only_on: [macos-appkit] }
+  - pause: { secs: 0.5, only_on: [macos-appkit] }
+  - web_eval: { id: reader_web, script: 'window.readScrollMarker === "same article" && scrollY === 900', text: 'true', only_on: [macos-appkit] }
   - dialog_mode: { mode: native }

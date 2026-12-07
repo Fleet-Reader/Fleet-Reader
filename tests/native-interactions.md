@@ -1,5 +1,31 @@
 # Native interaction regression tests
 
+## Background fetch, badges, and logs on a phone
+
+Use a development app ID and a disposable library. Run `dayscript/seed-demo.yaml` followed
+by `dayscript/activity-badges.yaml` to exercise the feed info button, per-feed badge switch,
+global preference, and Activity Log. For background network tests, use HTTP feeds served by
+a controllable publisher and enroll the test app in a separate authenticated WebDAV space.
+
+1. Enable Automatic refresh, grant badge access, and send the app to the background. Give
+   several due feeds different publication histories. Delay responses to the most frequent
+   four beyond the worker budget, and give the other feeds an immediate response with a new GUID.
+2. On Android, identify the app's current WorkManager job in `adb shell dumpsys jobscheduler`.
+   Trigger it with `adb shell cmd jobscheduler run -f PACKAGE JOB_ID`. On iOS, use Xcode's
+   BGTaskScheduler launch simulation for the identifier `BUNDLE_ID.publisher-refresh`.
+   Keep the app in the background while inspecting publisher and WebDAV access logs.
+3. Deliver a second wake. Check which publishers were contacted in each run, the new articles
+   in the timeline, and the matching start, expiration, and completion events in Activity Log.
+   Relaunching the app should preserve the earlier attempts. Mark an article read on the other
+   replica and verify the device receives the change.
+4. After the first device unlock, repeat the authenticated sync with the screen locked. Check
+   for a successful authenticated request on the server and a completed WebDAV entry on the
+   device. Exclude one feed using its info button and check that the badge drops by exactly its
+   unread count. Disabling the global setting should clear the badge.
+
+The OS chooses normal delivery times. Triggering a registered task tests delivery and execution
+independently of that scheduling decision.
+
 For the Android cold-launch Up-button regression, run
 `python3 tests/android-up.py --adb /path/to/adb --serial emulator-5554` against an English
 install. It cold-launches Today three times, uses native toolbar taps from every smart feed,

@@ -10,8 +10,27 @@ use crate::theme;
 use day::prelude::*;
 
 /// Search has one source of truth, shared by native chrome and the timeline query.
-pub fn search() -> Signal<String> {
-    daynews_core::scene().search
+pub fn search() -> impl Binding<String> + Copy {
+    SearchField(daynews_core::scene())
+}
+
+#[derive(Clone, Copy)]
+struct SearchField(daynews_core::NewsScene);
+impl Binding<String> for SearchField {
+    fn read(&self) -> String {
+        self.0.search.with(daynews_db::ArticleFilter::display_text)
+    }
+    fn peek(&self) -> String {
+        self.0
+            .search
+            .with_untracked(daynews_db::ArticleFilter::display_text)
+    }
+    fn write(&self, text: String) {
+        // A native field can echo the text we set when a cloud word is toggled.
+        if self.peek() != text {
+            self.0.set_filter(daynews_db::ArticleFilter::Text(text));
+        }
+    }
 }
 
 /// Whether this toolkit puts commands in a window bar. Where it does not, the reader's commands
@@ -169,8 +188,21 @@ fn list_controls() -> Vec<ToolbarEntry> {
 
 /// On iPad the list owns Refresh and Filter; a phone puts the filter on its bottom bar.
 pub fn list_items() -> Vec<ToolbarEntry> {
-    if wide_uikit() {
-        list_controls()
+    if cfg!(any(feature = "uikit", feature = "material")) {
+        let mut items = if wide_uikit() {
+            list_controls()
+        } else {
+            Vec::new()
+        };
+        if let daynews_db::Scope::Feed(id) = daynews_core::scene().scope.get() {
+            items.push(
+                toolbar_button(day::id!(timeline_feed_info), res::str::dashboard_show())
+                    .icon(Symbol::Info)
+                    .action(move || crate::site_browser::show_feed_dashboard(id))
+                    .placement(ToolbarPlacement::Primary),
+            );
+        }
+        items
     } else if cfg!(feature = "appkit") {
         // Over the list on a Mac, where the sidebar's part of the toolbar has no room to spare
         // (`feed_items`).

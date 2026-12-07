@@ -101,6 +101,31 @@ impl std::fmt::Display for FeedError {
     }
 }
 
+impl FeedError {
+    /// A diagnostic code that cannot contain a subscription URL, token, or response body.
+    pub fn diagnostic(&self) -> String {
+        match self {
+            Self::Status(n)
+            | Self::RetryAfter { status: n, .. }
+            | Self::Http(HttpError::Status(n)) => format!("HTTP {n}"),
+            Self::Parse(_) => "feed.parse".into(),
+            Self::Http(e) => match e {
+                HttpError::Timeout => "http.timeout",
+                HttpError::Dns => "http.dns",
+                HttpError::Connect => "http.connect",
+                HttpError::NetworkRestricted(_) => "http.network_restricted",
+                HttpError::Tls(_) => "http.tls",
+                HttpError::Cancelled => "http.cancelled",
+                HttpError::BodyTooLarge { .. } => "http.body_too_large",
+                HttpError::TooManyRedirects => "http.redirect_limit",
+                HttpError::BadUrl(_) => "http.invalid_url",
+                HttpError::Unsupported => "http.unsupported",
+                _ => "http.io",
+            }
+            .into(),
+        }
+    }
+}
 impl std::error::Error for FeedError {}
 
 /// Parse feed bytes. `base_url` is the feed's own URL, used to resolve relative links and as

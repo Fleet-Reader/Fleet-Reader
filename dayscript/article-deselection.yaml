@@ -6,6 +6,15 @@ flow:
   - wait_for: { id: article_row:0 }
   - select: { id: timeline, index: 0 }
   - wait_for: { id: reader_web }
+  # AppKit also reports an empty selection when the native table loses the selected row.
+  # The reader keeps its article while a search changes which rows are shown.
+  - toolbar: { item: day::search, text: "no-matching-fixture-phrase", only_on: [macos-appkit] }
+  - wait_for: { id: timeline_empty, only_on: [macos-appkit] }
+  - select: { id: timeline, index: -1, only_on: [macos-appkit] }
+  - assert_route: { route: all, only_on: [macos-appkit] }
+  - assert_visible: { id: reader_web, only_on: [macos-appkit] }
+  - toolbar: { item: day::search, text: "", only_on: [macos-appkit] }
+  - wait_for: { id: 'article_row:0', only_on: [macos-appkit] }
   - select: { id: timeline, index: -1 }
   - wait_for: { id: feed_dashboard }
   - assert_text: { id: dashboard_title, text: Field Notes }

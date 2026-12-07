@@ -17,9 +17,10 @@ use std::path::PathBuf;
 use day_core::Ambient;
 use day_persistence::{CountQuery, Query};
 use day_reactive::{Effect, Scope as RScope, Signal, batch, watch};
+use daynews_db::ArticleFilter;
 use daynews_db::{
     Article, ArticleFields, ArticleRelations, Db, FeedFields, FolderFields, IncomingArticle, Scope,
-    TagFields, timeline_fetch,
+    TagFields,
 };
 use futures_util::{StreamExt, stream};
 
@@ -155,7 +156,7 @@ pub struct NewsScene {
     /// this is the push gate for the reader page, and the platform's back writes it false;
     /// wide layouts keep the reader pane on screen and ignore it.
     pub reader_open: Signal<bool>,
-    pub search: Signal<String>,
+    pub search: Signal<ArticleFilter>,
     /// Articles marked read while the unread scope shows them: they stay visible (their dot
     /// clears in place) until the scope or search changes, which is NetNewsWire's rule, or a
     /// phone's list closes. The timeline fetch ORs these ids back into the unread predicate.
@@ -240,7 +241,7 @@ impl Ambient for NewsScene {
             timeline_focused: Signal::new(false),
             article: Signal::new(None),
             reader_open: Signal::new(false),
-            search: Signal::new(String::new()),
+            search: Signal::new(ArticleFilter::default()),
             sticky_read: Signal::new(Vec::new()),
         };
         wire_scene(scene);
@@ -265,12 +266,12 @@ fn wire_scene(sc: NewsScene) {
     // No store (open failed): the window still builds, empty.
     let Some(timeline) = with_db(|db| {
         db.container.query_fn::<Article>(move || {
-            let mut fetch = timeline_fetch(sc.scope.get(), &sc.search.get(), TIMELINE_LIMIT);
+            let mut fetch = sc.search.get().fetch(sc.scope.get(), TIMELINE_LIMIT);
             let sticky = sc.sticky_read.get();
             if sc.scope.get() == Scope::Unread && !sticky.is_empty() {
                 // Re-admit the rows read under the cursor, so they clear in place instead of
                 // vanishing (the fetch rebuilds from scratch, so this replaces the filter).
-                fetch = timeline_fetch(Scope::All, &sc.search.get(), TIMELINE_LIMIT);
+                fetch = sc.search.get().fetch(Scope::All, TIMELINE_LIMIT);
                 fetch.pred = fetch.pred
                     & (daynews_db::scope_pred(Scope::Unread) | day_persistence::Pred::IdIn(sticky));
             }
@@ -288,12 +289,6 @@ fn wire_scene(sc: NewsScene) {
     }) {
         Effect::new(move || sc.scope_unread.set(unread.get()));
     }
-    // The native search field binds directly to this window's query. Changing it starts
-    // a fresh unread view, including when Next Unread clears a previous search.
-    watch(
-        move || sc.search.get(),
-        move |_, _| sc.sticky_read.set(Vec::new()),
-    );
 
     // Timeline rows: ids from the query, fields read tracked so an edit to a visible row
     // (a star, a read dot) rebuilds exactly this list. The closure holds `timeline`.
@@ -616,6 +611,11 @@ fn build_reader_article(id: u64) -> Option<StoredArticle> {
 pub fn select_scope(new_scope: Scope) {
     let sc = scene();
     batch(|| {
+        if sc.scope.get_untracked() != new_scope
+            && sc.search.with_untracked(|f| !f.selected_words().is_empty())
+        {
+            sc.search.set(ArticleFilter::default());
+        }
         sc.scope.set(new_scope);
         sc.selected.set(None);
         sc.reader_open.set(false);
@@ -629,9 +629,21 @@ pub fn select_scope(new_scope: Scope) {
 pub fn release_sticky_read() {
     scene().sticky_read.set(Vec::new());
 }
+impl NewsScene {
+    /// A new filter starts a fresh unread list. Clear retained rows in the same edit so
+    /// a later search reaction cannot discard an article opened by Next Unread.
+    pub fn set_filter(self, filter: ArticleFilter) {
+        if self.search.with_untracked(|current| *current != filter) {
+            batch(|| {
+                self.sticky_read.set(Vec::new());
+                self.search.set(filter);
+            });
+        }
+    }
+}
+
 pub fn set_search(text: &str) {
-    let sc = scene();
-    sc.search.set(text.to_string());
+    scene().set_filter(ArticleFilter::Text(text.to_owned()));
 }
 
 /// Open an article. Reading it marks it read, like every reader does.
@@ -696,7 +708,7 @@ pub fn open_next_unread() -> bool {
         Some(id) => {
             batch(|| {
                 select_scope(Scope::Unread);
-                sc.search.set(String::new());
+                sc.set_filter(ArticleFilter::default());
             });
             open_article(id);
             true
@@ -1458,7 +1470,10 @@ mod tests {
             assert!(sc.articles.get_untracked().is_empty());
             assert!(super::open_next_unread());
             assert_eq!(sc.scope.get_untracked(), daynews_db::Scope::Unread);
-            assert_eq!(sc.search.get_untracked(), "");
+            assert_eq!(
+                sc.search.get_untracked(),
+                daynews_db::ArticleFilter::default()
+            );
             assert_eq!(sc.selected.get_untracked(), ids.last().copied());
             assert!(
                 sc.articles

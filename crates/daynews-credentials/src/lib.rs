@@ -2,7 +2,16 @@
 //! Native credential storage. Failure is explicit; there is no plaintext or mock fallback.
 #[derive(Debug, Clone, Copy)]
 pub struct Unavailable;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    all(target_os = "linux", not(target_env = "ohos"))
+))]
+const SERVICE: &str = "org.appfair.app.FleetReader.sync";
 
+#[cfg(target_os = "ios")]
+mod ios;
 #[cfg(any(target_os = "android", target_env = "ohos"))]
 mod mobile;
 
@@ -15,14 +24,24 @@ mod mobile;
 mod platform {
     use super::Unavailable;
     fn entry(key: &str) -> Result<keyring::Entry, Unavailable> {
-        keyring::Entry::new("org.appfair.app.FleetReader.sync", key).map_err(|_| Unavailable)
+        keyring::Entry::new(super::SERVICE, key).map_err(|_| Unavailable)
     }
     pub fn save(key: &str, password: &str) -> Result<(), Unavailable> {
+        #[cfg(target_os = "ios")]
+        if key.starts_with("webdav:") {
+            return super::ios::save(key, password);
+        }
         entry(key)?.set_password(password).map_err(|_| Unavailable)
     }
     pub fn load(key: &str) -> Result<Option<String>, Unavailable> {
         match entry(key)?.get_password() {
-            Ok(v) => Ok(Some(v)),
+            Ok(v) => {
+                #[cfg(target_os = "ios")]
+                if key.starts_with("webdav:") {
+                    super::ios::migrate(key)?;
+                }
+                Ok(Some(v))
+            }
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err(Unavailable),
         }

@@ -16,7 +16,7 @@ appkit = ["day/appkit", "day-piece-webview/appkit", "experimental-webdav"]
 gtk = ["day/gtk", "day-piece-webview/gtk", "experimental-webdav"]
 qt = ["day/qt", "day-piece-webview/qt", "experimental-webdav"]
 uikit = ["day/uikit", "day-piece-webview/uikit", "experimental-webdav"]
-material = ["day/material", "day-piece-webview/material", "experimental-webdav"]
+material = ["day/material", "day-piece-webview/material", "experimental-webdav", "dep:day-part-background", "dep:day-part-local-notify", "dep:day-part-permissions"]
 xaml = ["day/xaml", "day-piece-webview/xaml", "experimental-webdav"]
 winui = ["day/winui", "day-piece-webview/winui", "experimental-webdav"]
 arkui = ["day/arkui", "day-piece-webview/arkui", "experimental-webdav"]
@@ -63,6 +63,18 @@ daynews-opml = { version = "0.*", path = "crates/daynews-opml" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 day-piece-webdav-settings = { version = "0.*", optional = true }
+
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+day-process = "0.*"
+
+[target.'cfg(target_os = "android")'.dependencies]
+day-part-background = { version = "0.*", optional = true }
+day-part-local-notify = { version = "0.*", optional = true }
+day-part-permissions = { version = "0.*", optional = true }
+
+# The locked background part predates its Room constructor keep rule.
+[package.metadata.day.android]
+proguard = ["platform/android/worker-room.pro"]
 
 [build-dependencies]
 day-build = "0.*"

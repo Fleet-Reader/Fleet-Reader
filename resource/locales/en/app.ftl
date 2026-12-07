@@ -208,16 +208,6 @@ sort_manual = Manual
 feed_order_note = Reorder feeds to set refresh priority and article group order. Drag feeds or use Move Feed Up and Move Feed Down.
 
 # Dashboards. Numbers, dates, chart axes and countdown digits follow the active locale.
-dashboard_overview = FEED INTELLIGENCE
-dashboard_today_eyebrow = YOUR DAY IN STORIES
-dashboard_unread_eyebrow = YOUR READING HORIZON
-dashboard_starred_eyebrow = YOUR PERSONAL COLLECTION
-dashboard_library_eyebrow = THE BIG PICTURE
-dashboard_feed_intro = A portrait of this publication, built from the articles in your library.
-dashboard_today_intro = What arrived today, who published it, and how much there is to explore.
-dashboard_unread_intro = See the shape of your backlog and find room for your next good read.
-dashboard_starred_intro = The stories you kept: a map of your interests, publishers and reading time.
-dashboard_library_intro = Your publications, their rhythms, and the stories they bring together.
 dashboard_articles = Articles
 dashboard_unread = Unread
 dashboard_reading = Reading time
@@ -230,18 +220,16 @@ dashboard_authors = { $count ->
     [one] One contributing author
    *[other] { NUMBER($count) } contributing authors
     }
-dashboard_activity = Publication rhythm
+dashboard_activity = Articles by Date
 dashboard_activity_today = Arrivals by hour
-dashboard_activity_unread = Age of your unread stories
-dashboard_activity_starred = When your saved stories were published
+dashboard_activity_unread = Age of unread articles
+dashboard_activity_starred = When starred articles were published
 dashboard_activity_note = { DATETIME($start, dateStyle: "medium", timeStyle: "none") } – { DATETIME($end, dateStyle: "medium", timeStyle: "none") } · articles by publication date
 dashboard_today_note = Today, in your local time
-dashboard_unread_note = Recent discoveries and stories waiting a little longer
 dashboard_words_title = Common words
-dashboard_words_note = Titles and summaries · choose a word to search for it
+dashboard_words_note = Select words to toggle filtering
 dashboard_words_empty = Not enough text yet
-dashboard_sources = Publisher mix
-dashboard_sources_note = Where these stories come from
+dashboard_sources = Articles by publisher
 dashboard_chart_date = { DATETIME($when, dateStyle: "medium", timeStyle: "none") }
 dashboard_chart_hour = { NUMBER($hour, minimumIntegerDigits: 2, useGrouping: "false") }:00
 dashboard_chart_count = Articles
@@ -252,8 +240,7 @@ dashboard_age_quarter = 1–3 months
 dashboard_age_old = 3+ months
 dashboard_other = Other publishers
 dashboard_empty = No stories here yet
-dashboard_empty_note = Your dashboard will take shape as articles arrive.
-dashboard_loading = Gathering your feed insights…
+dashboard_loading = Loading overview…
 dashboard_automatic = AUTOMATIC REFRESH
 dashboard_every_minutes = Every { NUMBER($minutes) } minutes
 dashboard_every_hours = Every { NUMBER($hours) } hours
@@ -261,13 +248,13 @@ dashboard_daily = Once a day
 dashboard_interval_range = { $fast } – { $slow }
 dashboard_next = Next check: { DATETIME($when, dateStyle: "medium", timeStyle: "medium") }
 dashboard_countdown = { NUMBER($hours, minimumIntegerDigits: 2, useGrouping: "false") }:{ NUMBER($minutes, minimumIntegerDigits: 2, useGrouping: "false") }:{ NUMBER($seconds, minimumIntegerDigits: 2, useGrouping: "false") }
-dashboard_due = Due now · waiting for the next scheduler tick
+dashboard_due = Due for a refresh
 dashboard_refreshing = Checking feeds now…
 dashboard_manual = Manual refresh is selected. Automatic would use this cadence.
 dashboard_fixed = A fixed refresh interval is selected. Automatic would use this cadence.
 dashboard_no_schedule = Subscribe to a feed to see its refresh forecast.
 dashboard_backoff = Some feeds are backing off after an error or an origin-requested delay.
-dashboard_policy = Based on recent publication cadence and recency; quiet feeds are checked less often.
+dashboard_policy = Feeds that publish less often are checked less often.
 dashboard_show = Feed overview
 dashboard_checked = Last checked: { DATETIME($when, dateStyle: "medium", timeStyle: "short") }
 dashboard_contributors = Named authors
@@ -357,7 +344,6 @@ reader_script_invalid_source = Enter a nonempty script, at most 256 KiB, without
 reader_script_failed = The custom reader script failed. Check its extract function and return value, or remove the override in Reader Script settings to restore the default.
 
 # Account synchronization
-settings_accounts = Accounts
 sync_feedbin = Feedbin
 sync_description = Synchronize subscriptions and read/unread status between your devices using Feedbin.
 sync_username = Email address
@@ -421,9 +407,9 @@ settings_word_cloud_font = Word cloud font
 settings_word_cloud_system_font = System
 
 # Experimental WebDAV enrollment. Private credentials are never shown in these controls.
-dav_title = WebDAV account
-accounts_webdav = WebDAV
-accounts_provider = Synchronization provider
+dav_settings_title = WebDAV Sync
+dav_server_section = Server
+dav_account_section = Account
 dav_description = WebDAV keeps your subscriptions, collections, feed order, read/unread choices, and stars in a folder on your server. Each device downloads article content separately. Tags stay on each device, and Feedbin accounts sync separately.
     Use a server you trust: sync files are not encrypted on the server. To connect another device, copy the library ID from Advanced and enter it there before connecting. Changing the server requires disconnecting first.
 dav_endpoint = Server URL
@@ -455,22 +441,48 @@ dav_space_id = Library ID
 dav_current_space = Current space
 dav_copy_space = Copy library ID
 
-dav_information = About WebDAV sync
 dav_connect = Connect
 dav_advanced = Advanced
 dav_advanced_help = To join an existing library, enter its ID before connecting. Leave it empty to create a new library. Save your password to apply a networking change.
 
-accounts_sync_unavailable = Account synchronization is not available in this build.
 
 refresh_preparing = Preparing refresh…
 status_feeds_sync_pending = Refreshed { $done } of { $total } feeds — { $failed } failed; library sync pending
 library_sync_pending = Library sync pending
 
 welcome_title = Welcome to Fleet Reader
-welcome_note = Subscribe to the sites you read and their latest articles appear here. Choose from the suggestions below, add a feed of your own, or bring your subscriptions from another reader.
+welcome_note = Choose a feed below, enter a feed URL, or import an OPML file.
 welcome_starter = Add Selected Feeds
 
 dav_app_folder = App folder
 dav_invalid_address = Enter a valid HTTPS server URL and a relative folder path. Leave the folder empty to use the server URL directly.
 dav_more_info = More info
 dav_diagnostic = Connection details: { $detail }
+
+badge_setting = Show unread count on app icon
+badge_include_feed = Include in app icon badge
+activity_log = Activity Log
+activity_errors = Errors only
+activity_copy = Copy Contents
+activity_newer = Newer entries
+activity_older = Older entries
+activity_no_errors = No errors recorded
+activity_pair = { $first } · { $second }
+activity_empty = No activity recorded
+activity_load_failed = Couldn’t load the activity log.
+activity_time = { DATETIME($when, dateStyle: "medium", timeStyle: "medium") }
+activity_foreground_fetch = Feed refresh
+activity_background_fetch = Background feed refresh
+activity_background = Background refresh
+activity_background_sync = Background WebDAV sync
+activity_exit_sync = WebDAV sync on leaving the app
+activity_sync = WebDAV sync
+activity_schedule = Background schedule
+activity_started = Started
+activity_completed = Completed
+activity_updated = Updated
+activity_unchanged = Unchanged
+activity_expired = Time expired
+activity_error = Failed
+activity_other = Other
+badge_notification_title = Unread articles

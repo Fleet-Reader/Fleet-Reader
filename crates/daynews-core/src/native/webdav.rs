@@ -149,7 +149,9 @@ async fn check_setup(client: &WebDavStore, create: bool) -> Result<(), DbError> 
         })
 }
 async fn secret() -> Result<Secret, DbError> {
-    let key = key()?;
+    load_secret(key()?).await
+}
+async fn load_secret(key: String) -> Result<Secret, DbError> {
     #[cfg(any(target_os = "android", target_env = "ohos"))]
     let result = daynews_credentials::load(&key).await;
     #[cfg(not(any(target_os = "android", target_env = "ohos")))]
@@ -159,6 +161,25 @@ async fn secret() -> Result<Secret, DbError> {
     let encoded = Zeroizing::new(result.map_err(|_| failure())?.ok_or_else(failure)?);
     serde_json::from_str(&encoded).map_err(|_| failure())
 }
+/// Invoked by the shared secure field only when displaying or reusing this saved account.
+/// Android and Harmony finish this local key-store read inline on the calling UI thread.
+/// Other platforms load it on the blocking pool.
+pub fn password_for_settings(endpoint: &str, username: &str) -> String {
+    if endpoint.is_empty() || username.is_empty() {
+        return String::new();
+    }
+    let saved = std::fs::read(config_path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Config>(&bytes).ok())
+        .filter(|config| config.endpoint == endpoint && config.username == username);
+    saved
+        .and_then(|config| {
+            futures_lite::future::block_on(load_secret(config.key(&store_dir()))).ok()
+        })
+        .map(|mut secret| std::mem::take(&mut *secret.password))
+        .unwrap_or_default()
+}
+
 async fn save_secret(secret: Secret) -> Result<(), DbError> {
     save_secret_at(secret, key()?).await
 }
@@ -183,7 +204,21 @@ fn save_config(c: &Config) -> Result<(), DbError> {
     std::fs::rename(tmp, &path).map_err(|_| failure())?;
     sync_directory(&store_dir())
 }
+// Admission is shared by the UI and OS cold-start entry points. A background-only session
+// drops its worker before releasing this lock; a foreground session lends its existing actor.
+static TRANSPORT: futures_util::lock::Mutex<()> = futures_util::lock::Mutex::new(());
+type LibrarySession = (DatabaseWorker, Option<Replica>);
+static LIBRARY_SESSION: futures_util::lock::Mutex<Option<LibrarySession>> =
+    futures_util::lock::Mutex::new(None);
+
 pub(super) async fn open_worker(path: PathBuf) -> Result<DatabaseWorker, DbError> {
+    let mut session = LIBRARY_SESSION.lock().await;
+    let worker = open_foreground(path).await?;
+    *session = Some((worker.clone(), REPLICA.with(|r| r.borrow().clone())));
+    Ok(worker)
+}
+
+async fn open_foreground(path: PathBuf) -> Result<DatabaseWorker, DbError> {
     let configured = config_path().exists();
     let result = open_worker_inner(path.clone()).await;
     if configured && result.is_err() {
@@ -312,6 +347,128 @@ async fn open_worker_inner(path: PathBuf) -> Result<DatabaseWorker, DbError> {
     });
     Ok(worker)
 }
+/// The same write participant and device identity must protect article imports in either mode.
+pub(super) async fn background_session<F, Fut, T>(body: F) -> Result<T, DbError>
+where
+    F: FnOnce(DatabaseWorker, Option<Replica>) -> Fut,
+    Fut: std::future::Future<Output = Result<T, DbError>>,
+{
+    let guard = LIBRARY_SESSION.lock().await;
+    if let Some((worker, replica)) = &*guard {
+        let session = (worker.clone(), replica.clone());
+        drop(guard);
+        return body(session.0, session.1).await;
+    }
+    let path = store_dir().join(crate::LIBRARY);
+    if !path.is_file() {
+        return Err(DbError::driver("library.uninitialized"));
+    }
+    let replica = if config_path().exists() {
+        let config: Config =
+            serde_json::from_slice(&std::fs::read(config_path()).map_err(|_| failure())?)
+                .map_err(|_| failure())?;
+        if config.disconnect_backup.is_some() {
+            return Err(failure());
+        }
+        let identity = config.identity.ok_or_else(failure)?;
+        let replica = adapter::open(&path, Arc::new(identity), Arc::new(|_| Ok(())))
+            .await
+            .map_err(|_| failure())?;
+        if config.seed {
+            adapter::seed(&replica).await.map_err(|_| failure())?;
+        }
+        Some(replica)
+    } else {
+        None
+    };
+    let worker = if let Some(r) = &replica {
+        r.worker()
+    } else {
+        DatabaseWorker::open(move || {
+            let db = Db::open(&path)?;
+            if adapter::is_installed(&db.container) {
+                return Err(failure());
+            }
+            Ok(db.container)
+        })
+        .await?
+    };
+    let result = body(worker.clone(), replica).await;
+    worker.close().await?;
+    drop(guard);
+    result
+}
+
+pub(super) async fn pending_replica() -> Option<Replica> {
+    LIBRARY_SESSION.lock().await.as_ref()?.1.clone()
+}
+
+pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Result<(), DbError> {
+    let _transport = TRANSPORT.lock().await;
+    let path = store_dir().join("webdav-diagnostics.json");
+    if diagnostics::automatic_retry_at(&path).is_some_and(|at| at > daynews_time::now_unix()) {
+        return Ok(());
+    }
+    if pending_only {
+        let pending = replica.worker().read(|db| {
+            let mut pending = false;
+            db.try_with_connection(|c| c.query("SELECT EXISTS(SELECT 1 FROM _day_sync_transactions WHERE local=1 AND published=0)",&[],
+                &mut |row| pending = row.get(0).as_int().ok()==Some(1)))?;
+            Ok(pending)
+        }).await?;
+        if !pending {
+            return Ok(());
+        }
+    }
+    let config: Config =
+        serde_json::from_slice(&std::fs::read(config_path()).map_err(|_| failure())?)
+            .map_err(|_| failure())?;
+    if config.paused || config.disconnect_backup.is_some() {
+        return Ok(());
+    }
+    let operation = if pending_only {
+        "exit_sync"
+    } else {
+        "background_sync"
+    };
+    crate::activity::record(operation, "", "started", "");
+    let secret = secret().await.inspect_err(|_| {
+        crate::activity::record(operation, "", "error", "credential.unavailable")
+    })?;
+    let client = make_client(
+        &config.endpoint,
+        config.username,
+        secret.password.to_string(),
+        config.reqwest,
+        Policy::default(),
+    )?;
+    let journal = diagnostics::Journal::begin(path, false, config.reqwest).await;
+    let recording = diagnostics::RecordingStore::new(&client);
+    let result = replica.sync(&recording).await;
+    let delay = retry_delay(result.as_ref().err(), 1);
+    if let Some(journal) = journal {
+        let snapshot = adapter::progress(&replica).await.ok();
+        journal
+            .finish(
+                &result,
+                snapshot.as_ref(),
+                delay.map(|d| daynews_time::now_unix().saturating_add(d)),
+                &recording,
+            )
+            .await;
+    }
+    match result {
+        Ok(_) => {
+            crate::activity::record(operation, "", "completed", "");
+            Ok(())
+        }
+        Err(error) => {
+            crate::activity::record(operation, "", "error", &diagnostics::sync_detail(&error));
+            Err(failure())
+        }
+    }
+}
+
 /// Setup changes require restart so the participant is installed before exposing any writers.
 /// Existing configurations cannot be overwritten by this action.
 pub fn update_credentials(username: String, password: String, reqwest: bool) {
@@ -503,10 +660,43 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
     let diagnostic_path = store_dir().join("webdav-diagnostics.json");
     let reqwest = status().get_untracked().reqwest;
     let pass = async move {
+        let _transport = TRANSPORT.lock().await;
+        if !manual {
+            let read_path = diagnostic_path.clone();
+            if let Ok(Some(at)) =
+                day_async::spawn_blocking(move || diagnostics::automatic_retry_at(&read_path)).await
+                && at > daynews_time::now_unix()
+            {
+                BACKOFF.with(|n| n.set(at));
+                NEXT.with(|n| n.set(at));
+                status().update(|s| {
+                    s.phase = if at == i64::MAX {
+                        Phase::Attention
+                    } else {
+                        Phase::Failed
+                    }
+                });
+                return false;
+            }
+        }
         let journal = diagnostics::Journal::begin(diagnostic_path, manual, reqwest).await;
         let recording = diagnostics::RecordingStore::new(&c);
         let before = refresh::active_feeds(&r.worker()).await;
         let result = r.sync(&recording).await;
+        let detail = result.as_ref().err().map(diagnostics::sync_detail);
+        let _ = day_async::spawn_blocking(move || {
+            crate::activity::record(
+                "sync",
+                "",
+                if detail.is_some() {
+                    "error"
+                } else {
+                    "completed"
+                },
+                detail.as_deref().unwrap_or_default(),
+            )
+        })
+        .await;
         let after = refresh::active_feeds(&r.worker()).await;
         let deferred = result.as_ref().is_ok_and(|report| {
             report.downloads_deferred || report.uploads_deferred || report.pending_deletions > 0
@@ -527,7 +717,7 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
             count
         });
         let delay = retry_delay(result.as_ref().err(), failures);
-        let snapshot = r.snapshot().await;
+        let snapshot = adapter::progress(&r).await;
         status().update(|s| {
             s.detail = result.as_ref().err().map(diagnostics::sync_detail);
             if let Ok(v) = &snapshot {

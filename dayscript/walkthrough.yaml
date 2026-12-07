@@ -201,7 +201,9 @@ flow:
   # On a desktop `settings/<group>` then switches the window to a group's tab; a phone
   # taps the group's row and comes back with `nav_back`. The surface stays open across groups
   # and closes at the end; display controls persist and reset together to the shipped defaults.
-  - navigate: { route: settings, skip_on: [ios-uikit, android-material, harmony-arkui] }
+  # A desktop window reopens its last group, including Activity Log after the badge script.
+  - navigate: { route: settings/general, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
+  - navigate: { route: settings, only_on: [web-dom] }
   - toolbar: { item: settings, only_on: [ios-uikit, android-material, harmony-arkui] }
   - wait_for: { id: language_picker, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - wait_for: { id: prefs_group:general, only_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
@@ -270,6 +272,14 @@ flow:
   - tap: { id: reader_script_close }
   - screenshot: { name: settings-reader, window: day.preferences, only_on: [macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui] }
   - screenshot: { name: settings-reader, only_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
+  # The activity log is device-local and available on native builds.
+  - navigate: { route: settings/activity, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
+  - nav_back: { only_on: [ios-uikit, android-material, harmony-arkui] }
+  - tap: { id: prefs_group:activity, only_on: [ios-uikit, android-material, harmony-arkui] }
+  - wait_for: { id: activity_list, skip_on: [web-dom] }
+  - assert_visible: { id: activity_errors, skip_on: [web-dom] }
+  - screenshot: { name: settings-activity, window: day.preferences, only_on: [macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui] }
+  - screenshot: { name: settings-activity, only_on: [ios-uikit, android-material, harmony-arkui] }
   - close_window: { window: day.preferences, only_on: [ios-uikit, android-material, harmony-arkui, macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui, web-dom] }
 
   # The toolbar's sidebar toggle hides the pane and brings it back.

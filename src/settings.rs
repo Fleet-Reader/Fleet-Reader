@@ -144,9 +144,17 @@ pub fn install() -> Prefs {
         .group(feeds_group(pruned));
     #[cfg(not(target_arch = "wasm32"))]
     let prefs = prefs.group(
-        Group::new("accounts", res::str::settings_accounts())
+        Group::new("activity", res::str::activity_log())
+            .icon(Symbol::History)
+            .custom(crate::activity::page),
+    );
+    #[cfg(all(feature = "experimental-webdav", not(target_arch = "wasm32")))]
+    let prefs = prefs.group(crate::webdav_accounts::group());
+    #[cfg(all(feature = "feedbin", not(target_arch = "wasm32")))]
+    let prefs = prefs.group(
+        Group::new("feedbin", res::str::sync_feedbin())
             .icon(res::vectors::manage_accounts)
-            .custom(crate::accounts::page),
+            .custom(crate::accounts::feedbin_page),
     );
     // The App Fair group: about the project, the donation link, the other App Fair apps.
     let prefs = prefs.provider(&day_piece_appfair::APP_FAIR).install();
@@ -172,6 +180,9 @@ pub fn install() -> Prefs {
                 pruned.set(daynews_core::prune(days).await);
             });
         });
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        crate::mobile::install();
+        crate::badges::install();
         crate::refresh_schedule::install();
     });
     prefs
@@ -188,6 +199,10 @@ fn articles_group() -> Group {
     });
     let group = Group::new("articles", res::str::settings_articles())
         .icon(res::vectors::dashboard_all)
+        .row(
+            rows::toggle(&crate::badges::ENABLED, res::str::badge_setting())
+                .id(day::id!(badge_setting)),
+        )
         .row(
             rows::toggle(&GROUP_BY_FEED, res::str::group_by_feeds())
                 .id(day::id!(group_by_feeds_picker)),

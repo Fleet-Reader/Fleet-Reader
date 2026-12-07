@@ -26,7 +26,7 @@ pub fn publication_history(
         .join(",")
 }
 
-pub fn interval(history: Option<&str>, now: i64) -> i64 {
+fn publication_sample(history: Option<&str>, now: i64) -> (Option<i64>, i64) {
     let dates: Vec<i64> = history
         .into_iter()
         .flat_map(|s| s.split(','))
@@ -34,7 +34,7 @@ pub fn interval(history: Option<&str>, now: i64) -> i64 {
         .filter(|date| *date > 0 && *date <= now)
         .collect();
     let Some(latest) = dates.last() else {
-        return 2 * 3600;
+        return (None, 0);
     };
     let age = now.saturating_sub(*latest);
     let mut gaps: Vec<_> = dates
@@ -45,15 +45,24 @@ pub fn interval(history: Option<&str>, now: i64) -> i64 {
     // The last eight gaps reflect changes in cadence without one old archive dominating.
     gaps.drain(..gaps.len().saturating_sub(8));
     gaps.sort_unstable();
-    let baseline = if gaps.is_empty() {
-        2 * 3600
-    } else {
-        let cadence = gaps[gaps.len() / 2];
-        if cadence <= 12 * 3600 {
-            MIN
-        } else {
-            cadence / 8
-        }
+    (gaps.get(gaps.len() / 2).copied(), age)
+}
+
+/// Estimate actual publication frequency for ranking eligible feeds within a background wake.
+pub(super) fn expected_interval(history: Option<&str>, now: i64) -> i64 {
+    let (median, age) = publication_sample(history, now);
+    median
+        .unwrap_or(2 * 3600)
+        .max(age / 4)
+        .clamp(60, 30 * 86400)
+}
+
+pub fn interval(history: Option<&str>, now: i64) -> i64 {
+    let (median, age) = publication_sample(history, now);
+    let baseline = match median {
+        None => 2 * 3600,
+        Some(cadence) if cadence <= 12 * 3600 => MIN,
+        Some(cadence) => cadence / 8,
     };
     let desired = baseline.max(age / 4).clamp(MIN, MAX);
     STEPS

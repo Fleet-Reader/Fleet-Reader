@@ -5,9 +5,9 @@ name: feedbin-progress
 description: Progress, cancellation, paused scheduler, and confirmed local reset.
 flow:
   - dialog_mode: { mode: scripted }
-  - navigate: { route: settings/accounts, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
+  - navigate: { route: settings/feedbin, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - toolbar: { item: settings, only_on: [ios-uikit, android-material, harmony-arkui] }
-  - tap: { id: prefs_group:accounts, only_on: [ios-uikit, android-material, harmony-arkui] }
+  - tap: { id: prefs_group:feedbin, only_on: [ios-uikit, android-material, harmony-arkui] }
   - input: { id: sync_username, text: fixture@example.invalid, skip_on: [web-dom] }
   - input: { id: sync_password, text: fixture-password, skip_on: [web-dom] }
   - tap: { id: sync_sign_in, skip_on: [web-dom] }

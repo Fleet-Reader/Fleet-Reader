@@ -19,7 +19,7 @@ subscription to see its articles, then tap an article to read it.
 - Bring your subscriptions from another reader, or take them with you, using OPML import and export.
 
 Fleet Reader fetches feeds directly from the sites you follow and stores your library on your device.
-You can read without an account. Experimental WebDAV sync lets you share subscriptions, read
+You can read without an account. Under **Settings → WebDAV Sync**, you can use experimental sync to share subscriptions, read
 status, and stars across devices through a server you choose.
 
 Fleet Reader runs on Mac, Windows, Linux, iPhone, iPad, Android, HarmonyOS, and the web.
@@ -52,6 +52,24 @@ python3 -m http.server 4324 --bind 127.0.0.1 --directory website/public
 adb reverse tcp:4324 tcp:4324   # Android only
 FLEET_RECOMMENDED_URL=http://127.0.0.1:4324/recommended-feeds.json day launch -t ios-uikit -t android-material
 ```
+
+## Background refresh and unread badges
+
+On iPhone, iPad and Android, the operating system can wake Fleet Reader to fetch articles and
+sync WebDAV reading state. **Refresh Feeds** controls the schedule. Automatic requests an hourly
+wake and uses each publisher’s history to decide which subscriptions are due. The system chooses
+the actual wake time. Each device remembers the feeds it attempted, including interrupted requests.
+The next wake prioritizes overdue feeds that have waited their turn and honors publisher retry times.
+
+The unread app icon badge is enabled by default. Change it under **Settings → Articles**, or tap
+the info button in a feed and turn off that feed’s contribution. Android uses a silent
+notification to carry the count. The launcher determines whether it displays a number or a dot.
+
+Open **Settings → Activity Log** to see recent foreground and background fetches, WebDAV syncs,
+and scheduling errors. The log stores up to 1,000 entries on the device and can be filtered or
+copied. On iOS, open Fleet Reader once while unlocked after upgrading so it can update the
+Keychain protection for an existing WebDAV password. After a restart, unlock the device once
+before expecting authenticated background sync.
 
 ## Sync diagnostics for developers
 

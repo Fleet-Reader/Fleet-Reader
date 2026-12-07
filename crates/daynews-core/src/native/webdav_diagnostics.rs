@@ -210,6 +210,21 @@ struct History {
     // Successful polling must not erase the last failure before someone can inspect it.
     last_failure: Option<Attempt>,
 }
+/// A failed autonomous sync must honor Retry-After across process restarts. An interrupted
+/// diagnostic write leaves the last completed attempt authoritative until a new result arrives.
+pub(super) fn automatic_retry_at(path: &std::path::Path) -> Option<i64> {
+    let file = std::fs::File::open(path).ok()?;
+    if file.metadata().ok()?.len() > MAX_BYTES {
+        return None;
+    }
+    let history: History = serde_json::from_reader(file.take(MAX_BYTES)).ok()?;
+    let last = history
+        .attempts
+        .iter()
+        .rev()
+        .find(|a| a.finished_at.is_some())?;
+    (last.outcome == "failed").then(|| last.next_retry_at.unwrap_or(i64::MAX))
+}
 pub(super) struct Journal {
     path: PathBuf,
     history: History,
@@ -287,7 +302,7 @@ impl Journal {
     pub(super) async fn finish(
         mut self,
         result: &Result<sync::SyncReport, sync::Error>,
-        snapshot: Option<&sync::Snapshot>,
+        snapshot: Option<&daynews_db::webdav::Progress>,
         next_retry_at: Option<i64>,
         store: &RecordingStore<'_>,
     ) {

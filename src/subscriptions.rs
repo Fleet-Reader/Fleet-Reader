@@ -559,7 +559,7 @@ fn address_key(url: &str) -> String {
 async fn select_subscribed_feed(feed: u64) {
     let st = daynews_core::state();
     let scene = daynews_core::scene();
-    scene.search.set(String::new());
+    scene.set_filter(daynews_db::ArticleFilter::default());
     let (tx, rx) = day_async::oneshot();
     let sender = std::cell::RefCell::new(Some(tx));
     let ready = day::reactive::Scope::child();

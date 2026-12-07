@@ -701,6 +701,13 @@ pub(crate) fn reader_document(chrome: bool) -> impl Piece {
             move || st.article.get().is_none(),
             move || {
                 if chrome {
+                    // The overview owns a native scroll view. On AppKit, start it at the top
+                    // for each new sidebar scope; live updates within a scope keep its offset.
+                    #[cfg(feature = "appkit")]
+                    {
+                        switch(move || st.scope.get(), |_| crate::dashboard::dashboard()).any()
+                    }
+                    #[cfg(not(feature = "appkit"))]
                     crate::dashboard::dashboard().any()
                 } else {
                     let load = day_core::environment::<crate::reader_pager::PageSlot>()
@@ -739,6 +746,11 @@ pub(crate) fn reader_document(chrome: bool) -> impl Piece {
                         st.article.with(|article| {
                             article.as_ref().map(|article| {
                                 (
+                                    // Each article gets its own AppKit scroll view, including
+                                    // when returning to an article in the same feed. Read and
+                                    // star changes keep the current view and its position.
+                                    #[cfg(feature = "appkit")]
+                                    article.id,
                                     crate::site_browser::profile(article.feed_id).storage_key(),
                                     crate::settings::BROWSER.get(),
                                     day::locale().get(),

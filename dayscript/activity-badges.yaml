@@ -1,0 +1,51 @@
+# Run after seed-demo.yaml with isolated preferences. Restore badge defaults at the end.
+name: fleet-reader-activity-badges
+description: Open a feed overview from the timeline, edit badge preferences, and browse the activity log.
+flow:
+  # A phone selects the third bundled publisher after the four smart feeds.
+  - navigate: { route: '', only_on: [ios-uikit, android-material] }
+  - toolbar: { item: unread_feeds_only, on: false, only_on: [ios-uikit, android-material] }
+  - wait_for: { id: nav_menu, only_on: [ios-uikit, android-material] }
+  - select: { id: nav_menu, index: 6, only_on: [ios-uikit, android-material] }
+  - wait_for: { id: article_row:0, only_on: [ios-uikit, android-material] }
+  - screenshot: { name: timeline-feed-info, only_on: [ios-uikit, android-material] }
+  - toolbar: { item: timeline_feed_info, only_on: [ios-uikit, android-material] }
+  # Desktop and web select the stable publisher entry in the library overview.
+  - navigate: { route: all, skip_on: [ios-uikit, android-material] }
+  - toolbar: { item: feed_overview, skip_on: [ios-uikit, android-material] }
+  - wait_for: { id: dashboard_publisher_chart, skip_on: [ios-uikit, android-material] }
+  - tap: { id: dashboard_publisher:9105033381806695217, skip_on: [ios-uikit, android-material] }
+  - wait_for: { id: feed_include_badge }
+  - assert_text: { id: dashboard_title, text: Kitchen Science }
+  - assert_value: { id: feed_include_badge, value: true }
+  - toggle: { id: feed_include_badge, value: false }
+  - assert_value: { id: feed_include_badge, value: false }
+  - screenshot: feed-badge-excluded
+  - tap: { id: dashboard_refresh_now }
+  - toggle: { id: feed_include_badge, value: true }
+  - nav_back: { native: true, only_on: [ios-uikit] }
+  - nav_back: { native: true, only_on: [ios-uikit] }
+  - wait_for: { id: nav_menu, only_on: [ios-uikit] }
+  - navigate: { route: '', skip_on: [ios-uikit] }
+  - navigate: { route: settings/articles, only_on: [macos-appkit] }
+  - navigate: { route: settings, only_on: [web-dom] }
+  - toolbar: { item: settings, only_on: [ios-uikit, android-material] }
+  - tap: { id: prefs_group:articles, only_on: [ios-uikit, android-material, web-dom] }
+  - wait_for: { id: badge_setting }
+  - assert_value: { id: badge_setting, value: true }
+  - toggle: { id: badge_setting, value: false }
+  - assert_value: { id: badge_setting, value: false }
+  - toggle: { id: badge_setting, value: true }
+  - navigate: { route: settings/activity, only_on: [macos-appkit] }
+  - nav_back: { only_on: [ios-uikit, android-material] }
+  - tap: { id: prefs_group:activity, only_on: [ios-uikit, android-material] }
+  - wait_for: { id: activity_list, skip_on: [web-dom] }
+  - assert_visible: { id: activity_copy, skip_on: [web-dom] }
+  - assert_visible: { id: activity_errors, skip_on: [web-dom] }
+  - pause: { secs: 1, skip_on: [web-dom] }
+  - screenshot: { name: activity-log, window: day.preferences, only_on: [macos-appkit] }
+  - screenshot: { name: activity-log, only_on: [ios-uikit, android-material] }
+  - toggle: { id: activity_errors, value: true, skip_on: [web-dom] }
+  - assert_value: { id: activity_errors, value: true, skip_on: [web-dom] }
+  - close_window: { window: day.preferences, skip_on: [web-dom] }
+  - navigate: { route: all, only_on: [web-dom] }

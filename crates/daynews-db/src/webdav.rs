@@ -231,6 +231,36 @@ pub async fn open(
     layout::seed(&replica).await?;
     Ok(replica)
 }
+/// The two counters used by the status UI and sync diagnostics. A full replica snapshot
+/// also decodes the content and merge candidates for every retained user choice.
+pub struct Progress {
+    pub frontier: std::collections::BTreeMap<String, u64>,
+    pub pending_uploads: u64,
+}
+
+pub async fn progress(replica: &Replica) -> Result<Progress, DbError> {
+    replica
+        .worker()
+        .read(|db| {
+            db.try_with_connection(|c| {
+                let frontier = rows(c, "SELECT actor,sequence FROM _day_sync_frontiers", &[])?
+                    .into_iter()
+                    .map(|row| Ok((row[0].as_text()?.to_owned(), row[1].as_int()? as u64)))
+                    .collect::<Result<_, DbError>>()?;
+                let counts = rows(
+                    c,
+                    "SELECT COUNT(*) FROM _day_sync_transactions WHERE local=1 AND published=0",
+                    &[],
+                )?;
+                Ok(Progress {
+                    frontier,
+                    pending_uploads: counts[0][0].as_int()? as u64,
+                })
+            })
+        })
+        .await
+}
+
 /// Seed only the creating device's existing local feeds and non-default user choices once.
 pub async fn seed(replica: &Replica) -> Result<(), day_sync::Error> {
     replica.worker().write(|db|db.try_with_connection(|c|{

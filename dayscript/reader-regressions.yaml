@@ -4,6 +4,7 @@ description: Next Unread crosses scopes, clears search, and preserves the loaded
 flow:
   - wait_for: { id: nav }
   - nav_back: { native: true, only_on: [ios-uikit] }
+  - toolbar: { item: unread_feeds_only, on: false }
   - navigate: { route: all }
   - wait_for: { id: article_row:0 }
   - select: { id: timeline, index: 0 }
@@ -30,7 +31,10 @@ flow:
   - pause: { secs: 1 }
   - toolbar: { item: next_unread }
   - pause: { secs: 2 }
+  - assert_route: { route: unread }
   - assert_text: { id: scope_title, key: nav_all_unread }
+  - assert_text: { id: 'article_row:0', contains: 'How monarch butterflies find their way to Mexico', only_on: [macos-appkit] }
+  - assert_missing: { id: feed_dashboard }
   - assert_visible: { id: reader_web }
   - web_eval:
       id: reader_web
@@ -48,6 +52,8 @@ flow:
       id: reader_web
       script: "document.getElementById('reader-title').textContent"
       text: "Why we only ever see one side of the Moon"
+  - assert_route: { route: unread }
+  - assert_missing: { id: feed_dashboard }
   # A read/star change must not reload the document or reset its scroll position.
   - web_eval:
       id: reader_web

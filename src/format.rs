@@ -15,7 +15,7 @@ pub fn relative_time(unix_secs: i64) -> String {
 
 /// Fluent formats numeric instants as UTC civil time. Apply the host's offset at the
 /// publication instant first, including daylight saving, to show the reader's local time.
-fn local_time(unix_secs: i64) -> i64 {
+pub(crate) fn local_time(unix_secs: i64) -> i64 {
     unix_secs.saturating_add(i64::from(
         daynews_time::local_offset_seconds(unix_secs).unwrap_or(0),
     ))

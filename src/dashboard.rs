@@ -179,23 +179,28 @@ fn activity_card(data: Data, scope: Signal<Scope>) -> AnyPiece {
             })
             .preset(&HEADLINE)
             .color(theme::TEXT),
-            label(move || match scope.get() {
-                Scope::Today => res::str::dashboard_today_note().format(),
-                Scope::Unread => res::str::dashboard_unread_note().format(),
-                _ => {
-                    let now = daynews_time::now_unix();
-                    let now = now + i64::from(daynews_time::local_offset_seconds(now).unwrap_or(0));
-                    let start =
-                        read(data, |d| d.days.first().map(|d| d.0)).unwrap_or(now - 27 * 86400);
-                    res::str::dashboard_activity_note(res::str::DashboardActivityNote {
-                        end: now as f64,
-                        start: start as f64,
+            when(
+                move || scope.get() != Scope::Unread,
+                move || {
+                    label(move || match scope.get() {
+                        Scope::Today => res::str::dashboard_today_note().format(),
+                        _ => {
+                            let now = daynews_time::now_unix();
+                            let now = now
+                                + i64::from(daynews_time::local_offset_seconds(now).unwrap_or(0));
+                            let start = read(data, |d| d.days.first().map(|d| d.0))
+                                .unwrap_or(now - 27 * 86400);
+                            res::str::dashboard_activity_note(res::str::DashboardActivityNote {
+                                end: now as f64,
+                                start: start as f64,
+                            })
+                            .format()
+                        }
                     })
-                    .format()
-                }
-            })
-            .preset(&CAPTION)
-            .color(theme::TEXT_MUTED),
+                    .preset(&CAPTION)
+                    .color(theme::TEXT_MUTED)
+                },
+            ),
             chart(move || activity(data, scope.get()))
                 .animated()
                 .animate_appearance()
@@ -268,9 +273,6 @@ fn sources_card(data: Data) -> AnyPiece {
             label(res::str::dashboard_sources())
                 .preset(&HEADLINE)
                 .color(theme::TEXT),
-            label(res::str::dashboard_sources_note())
-                .preset(&CAPTION)
-                .color(theme::TEXT_MUTED),
             PublisherPieces(vec![
                 chart(move || {
                     sources(data)
@@ -497,37 +499,28 @@ pub fn dashboard() -> impl Piece {
     });
     day::reactive::Scope::current().on_cleanup(move || timer.abort());
     let hero_text = column((
-        label(move || match scope.get() {
-            Scope::Today => res::str::dashboard_today_eyebrow().format(),
-            Scope::Unread => res::str::dashboard_unread_eyebrow().format(),
-            Scope::Starred => res::str::dashboard_starred_eyebrow().format(),
-            Scope::Feed(_) => res::str::dashboard_overview().format(),
-            _ => res::str::dashboard_library_eyebrow().format(),
-        })
-        .font(Font::Caption2)
-        .weight(FontWeight::Bold)
-        .color(move || accent(scope.get()))
-        .single_line(),
         label(move || title(scope.get(), data))
             .font(Font::Title)
             .weight(FontWeight::Bold)
             .color(theme::TEXT)
             .single_line()
             .id(day::id!(dashboard_title)),
-        label(move || match scope.get() {
-            Scope::Today => res::str::dashboard_today_intro().format(),
-            Scope::Unread => res::str::dashboard_unread_intro().format(),
-            Scope::Starred => res::str::dashboard_starred_intro().format(),
-            Scope::Feed(_) => read(data, |d| d.description.clone())
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| res::str::dashboard_feed_intro().format()),
-            _ => res::str::dashboard_library_intro().format(),
-        })
-        .font(Font::Footnote)
-        // The compact hero must also fit its eyebrow, title and actionable site URL.
-        // A second description line can consume the URL's entire height on ArkUI.
-        .single_line()
-        .color(theme::TEXT_MUTED),
+        when(
+            move || {
+                matches!(scope.get(), Scope::Feed(_))
+                    && read(data, |d| {
+                        d.description
+                            .as_deref()
+                            .is_some_and(|s| !s.trim().is_empty())
+                    })
+            },
+            move || {
+                label(move || read(data, |d| d.description.clone()).unwrap_or_default())
+                    .font(Font::Footnote)
+                    .single_line()
+                    .color(theme::TEXT_MUTED)
+            },
+        ),
         when(
             move || matches!(scope.get(), Scope::Feed(_)) && feed_page_url(data).is_some(),
             move || {
@@ -554,7 +547,7 @@ pub fn dashboard() -> impl Piece {
                     return res::str::dashboard_loading().format();
                 }
                 if read(data, |d| d.total) == 0 {
-                    return res::str::dashboard_empty_note().format();
+                    return res::str::dashboard_empty().format();
                 }
                 res::str::dashboard_authors(read(data, |d| d.authors) as f64).format()
             })
@@ -724,6 +717,12 @@ fn feed_settings(feed: u64, data: Data, scope: Signal<Scope>, clock: Signal<i64>
             crate::reader_options::auto_toggle(feed),
         )
     };
+    let badge = || {
+        labeled(
+            res::str::badge_include_feed(),
+            toggle(crate::badges::IncludeFeed(feed)).id(day::id!(feed_include_badge)),
+        )
+    };
     let script = || {
         labeled(
             res::str::reader_script_label(),
@@ -738,15 +737,23 @@ fn feed_settings(feed: u64, data: Data, scope: Signal<Scope>, clock: Signal<i64>
     };
     let compact = day::size_class().is_none_or(|size| size.width == WidthClass::Compact);
     let rows = if compact {
-        column((name(), collection(), inline(), auto(), script(), site()))
-            .spacing(4.0)
-            .any()
+        column((
+            name(),
+            collection(),
+            badge(),
+            inline(),
+            auto(),
+            script(),
+            site(),
+        ))
+        .spacing(4.0)
+        .any()
     } else {
         grid((
             // The buttons and the picker down the first column, the switches beside them.
             grid_row((name(), inline())),
             grid_row((collection(), auto())),
-            grid_row((script(),)),
+            grid_row((script(), badge())),
             // The site's two buttons need the width of both columns.
             grid_row((site().grid_span(2),)),
         ))
@@ -806,12 +813,13 @@ fn unsubscribe(feed: u64) {
     });
 }
 
-/// The words of the scope's titles and summaries, most frequent drawn largest. Choosing one
-/// searches the selected feed (or smart feed) for it.
+/// The most frequent words in titles and summaries. Selected words filter the timeline together.
 fn words_card(
     words: Signal<Option<Vec<daynews_db::dashboard::CloudWord>>>,
     scope: Signal<Scope>,
 ) -> AnyPiece {
+    let scene = daynews_core::scene();
+    let filter = scene.search;
     let hovered: Signal<Option<usize>> = Signal::new(None);
     // The placement for the last words and size drawn: a hover redraws the canvas, and the
     // spiral search is the expensive part.
@@ -870,13 +878,21 @@ fn words_card(
                 };
                 let accent = accent(scope.get());
                 let hover = hovered.get();
+                let selected = filter.with(|query| {
+                    query
+                        .selected_words()
+                        .iter()
+                        .map(|word| daynews_db::dashboard::fold(word))
+                        .collect::<std::collections::HashSet<_>>()
+                });
                 for word in layout {
                     let text = &list[word.index].word;
-                    let lit = hover == Some(word.index);
+                    let chosen = selected.contains(&daynews_db::dashboard::fold(text));
+                    let lit = chosen || hover == Some(word.index);
                     if lit {
                         d.fill(
                             Shape::RoundedRect(word.frame.inset(-3.0), 5.0),
-                            accent.with_alpha(0.14),
+                            accent.with_alpha(if chosen { 0.30 } else { 0.14 }),
                         );
                     }
                     let text_style = TextStyle {
@@ -909,7 +925,9 @@ fn words_card(
                     && let Some(word) =
                         words.with_untracked(|w| w.as_ref().and_then(|w| w.get(index)).cloned())
                 {
-                    search_for(&word.word);
+                    let mut query = filter.get_untracked();
+                    query.toggle_word(&word.word);
+                    scene.set_filter(query);
                 }
             })
             .on_hover(move |point| hovered.set_if_changed(point.and_then(&at)))
@@ -928,16 +946,6 @@ fn words_card(
         .grow(Dimension::Both),
     )
     .any()
-}
-
-/// Search the selected feed for `word`: the toolbar's search field shows it, and the list
-/// narrows to the articles that contain it. A phone goes back to that list to show them.
-fn search_for(word: &str) {
-    let scene = daynews_core::scene();
-    scene.search.set(word.to_owned());
-    if day::size_class().is_none_or(|size| size.width == WidthClass::Compact) {
-        scene.reader_open.set(false);
-    }
 }
 
 /// The words, the size and the style last drawn, and the placement drawn from them.

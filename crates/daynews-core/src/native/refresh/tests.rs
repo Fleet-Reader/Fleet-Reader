@@ -348,6 +348,7 @@ fn responses_for_removed_or_changed_subscriptions_are_discarded() {
                         result
                     )
                     .await
+                    .unwrap()
                 );
             }
             worker

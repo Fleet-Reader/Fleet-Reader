@@ -1,53 +1,83 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! WebDAV account setup. Credentials stay in the native secure store.
+//! The native Settings group for Fleet Reader’s WebDAV account.
 use crate::res;
 use day::prelude::*;
+use day_piece_settings::{Group, Section, rows};
+use day_piece_webdav_settings::{AccountFields, Labels, SectionLabels};
 use daynews_core::webdav::{self, Phase};
 
-pub fn page() -> impl Piece {
+pub fn group() -> Group {
+    // Keep the existing route for bookmarks and scripts. Sections are constructed in the
+    // preferences page’s scope, so its password draft is released when the user leaves.
+    Group::new("accounts", res::str::dav_settings_title())
+        .icon(res::vectors::manage_accounts)
+        .sections_with(|| day::reactive::untrack(sections))
+}
+
+fn sections() -> Vec<Section> {
     let status = webdav::status();
+    let configured = move || status.with(|s| !s.space_id.is_empty());
+    let busy = move || {
+        status.with(|s| {
+            matches!(
+                s.phase,
+                Phase::Working | Phase::Restart | Phase::DisconnectRestart
+            )
+        })
+    };
     let current = status.get_untracked();
     let reqwest = Signal::new(current.reqwest);
     let space_id = Signal::new(current.space_id);
-    let advanced = Signal::new(false);
-    let configured = move || !status.get().space_id.is_empty();
-    let busy = move || {
-        matches!(
-            status.get().phase,
-            Phase::Working | Phase::Restart | Phase::DisconnectRestart
-        )
-    };
-    column((
-        row((
-            label(res::str::dav_title())
-                .font(Font::Title3)
-                .grow(Dimension::Width),
-            button(res::str::dav_information())
-                .icon(Symbol::Info)
-                .icon_only()
-                .plain()
-                .action(|| {
-                    let dialog = alert(res::str::dav_title())
-                        .message(res::str::dav_description())
-                        .button(res::str::collection_ok(), ());
-                    day::task(async move {
-                        dialog.present().await;
-                    });
-                })
-                .id(day::id!(dav_information))
-                .frame(44.0, 44.0),
+    watch(
+        move || status.with(|s| (s.space_id.clone(), s.reqwest)),
+        move |(id, mode), _| {
+            space_id.set_if_changed(id.clone());
+            reqwest.set_if_changed(*mode);
+        },
+    );
+    let mut sections = vec![Section::new().row(rows::custom(move || {
+        column((
+            label(move || match status.get().phase {
+                Phase::Disabled => res::str::dav_disabled().format(),
+                Phase::Working => res::str::sync_working().format(),
+                Phase::Ready => res::str::sync_ready().format(),
+                Phase::Restart => res::str::dav_restart().format(),
+                Phase::Failed => res::str::dav_failed().format(),
+                Phase::Attention => res::str::dav_attention().format(),
+                Phase::ReadOnly => res::str::dav_read_only().format(),
+                Phase::Paused => res::str::dav_paused().format(),
+                Phase::DisconnectRestart => res::str::dav_disconnect_restart().format(),
+            })
+            .id(day::id!(dav_status)),
+            day_piece_webdav_settings::failure_details(res::str::dav_more_info(), move || {
+                let s = status.get();
+                if !matches!(s.phase, Phase::Failed | Phase::Attention) {
+                    return None;
+                }
+                s.detail
+                    .map(|detail| res::str::dav_diagnostic(detail).format())
+            }),
         ))
-        .grow(Dimension::Width),
-        day_piece_webdav_settings::account_form(
-            day_piece_webdav_settings::AccountFields {
-                endpoint: current.endpoint,
-                saved_folder: current.folder,
+        .align(HAlign::Leading)
+        .grow(Dimension::Width)
+    }))];
+    sections.extend(day_piece_webdav_settings::account_sections(
+        move || {
+            status.with(|s| AccountFields {
+                endpoint: s.endpoint.clone(),
+                saved_folder: s.folder.clone(),
                 default_folder: "Fleet-Reader",
-                username: current.username,
-            },
-            configured,
-            busy,
-            day_piece_webdav_settings::Labels {
+                username: s.username.clone(),
+            })
+        },
+        move || status.with_untracked(|s| webdav::password_for_settings(&s.endpoint, &s.username)),
+        configured,
+        busy,
+        SectionLabels {
+            server_section: res::str::dav_server_section(),
+            account_section: res::str::dav_account_section(),
+            help: res::str::dav_description(),
+            fields: Labels {
                 endpoint: res::str::dav_endpoint(),
                 folder: res::str::dav_app_folder(),
                 invalid_address: res::str::dav_invalid_address(),
@@ -56,57 +86,52 @@ pub fn page() -> impl Piece {
                 connect: res::str::dav_connect(),
                 update: res::str::dav_update_credentials(),
             },
-            move |url, folder, username, password| {
-                if configured() {
-                    webdav::update_credentials(username, password, reqwest.get_untracked());
-                } else {
-                    let space = space_id.get_untracked().trim().to_owned();
-                    webdav::prepare(
-                        url,
-                        folder,
-                        username,
-                        password,
-                        reqwest.get_untracked(),
-                        (!space.is_empty()).then_some(space),
-                    );
-                }
-            },
-        ),
-        label(move || match status.get().phase {
-            Phase::Disabled => res::str::dav_disabled().format(),
-            Phase::Working => res::str::sync_working().format(),
-            Phase::Ready => res::str::sync_ready().format(),
-            Phase::Restart => res::str::dav_restart().format(),
-            Phase::Failed => res::str::dav_failed().format(),
-            Phase::Attention => res::str::dav_attention().format(),
-            Phase::ReadOnly => res::str::dav_read_only().format(),
-            Phase::Paused => res::str::dav_paused().format(),
-            Phase::DisconnectRestart => res::str::dav_disconnect_restart().format(),
-        })
-        .font(Font::Footnote)
-        .id(day::id!(dav_status))
-        .grow(Dimension::Width),
-        day_piece_webdav_settings::failure_details(res::str::dav_more_info(), move || {
-            let s = status.get();
-            if !matches!(s.phase, Phase::Failed | Phase::Attention) {
-                return None;
+        },
+        move |url, folder, username, password| {
+            if configured() {
+                webdav::update_credentials(username, password, reqwest.get_untracked());
+            } else {
+                let space = space_id.get_untracked().trim().to_owned();
+                webdav::prepare(
+                    url,
+                    folder,
+                    username,
+                    password,
+                    reqwest.get_untracked(),
+                    (!space.is_empty()).then_some(space),
+                );
             }
-            s.detail
-                .map(|detail| res::str::dav_diagnostic(detail).format())
-        }),
-        when(configured, move || {
-            button(res::str::sync_now())
-                .bordered()
-                .enabled(move || {
-                    matches!(
-                        status.get().phase,
-                        Phase::Ready | Phase::Failed | Phase::Attention
-                    )
-                })
-                .action(webdav::sync_now)
-                .id(day::id!(dav_sync_now))
-                .grow(Dimension::Width)
-        }),
+        },
+    ));
+    sections.push(
+        Section::new()
+            .row(
+                rows::action(res::str::sync_now(), webdav::sync_now)
+                    .enabled(move || {
+                        status.with(|s| {
+                            matches!(s.phase, Phase::Ready | Phase::Failed | Phase::Attention)
+                        })
+                    })
+                    .id(day::id!(dav_sync_now)),
+            )
+            .row(rows::custom(move || advanced(space_id, reqwest))),
+    );
+    sections
+}
+
+fn advanced(space_id: Signal<String>, reqwest: Signal<bool>) -> impl Piece {
+    let status = webdav::status();
+    let configured = move || status.with(|s| !s.space_id.is_empty());
+    let busy = move || {
+        status.with(|s| {
+            matches!(
+                s.phase,
+                Phase::Working | Phase::Restart | Phase::DisconnectRestart
+            )
+        })
+    };
+    let advanced = Signal::new(false);
+    column((
         button(res::str::dav_advanced())
             .plain()
             .icon(move || {

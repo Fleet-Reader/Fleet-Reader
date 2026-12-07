@@ -9,10 +9,14 @@ flow:
   - assert_visible: { id: dav_folder }
   - assert_visible: { id: dav_username }
   - assert_visible: { id: dav_password }
+  - scroll_to: { id: dav_connect }
+  - assert_visible: { id: dav_connect }
+  - scroll_to: { id: dav_advanced }
   - assert_missing: { id: dav_space_id }
   - tap: { id: dav_advanced }
   - scroll_to: { id: dav_space_id }
   - assert_visible: { id: dav_space_id }
+  - assert_visible: { id: dav_reqwest }
   - scroll_to: { id: dav_status }
   - assert_visible: { id: dav_status }
   - scroll_to: { id: dav_endpoint }

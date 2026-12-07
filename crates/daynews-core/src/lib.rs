@@ -2,6 +2,9 @@
 //! Fleet Reader state. Native platforms use an asynchronous database actor; the web build
 //! retains its OPFS transport until transferable worker jobs are available there.
 #[cfg(not(target_arch = "wasm32"))]
+pub mod activity;
+pub mod badge;
+#[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::*;

@@ -1163,7 +1163,11 @@ fn recovery_mode_blocks_all_write_origins_and_detach_preserves_backed_up_library
             Ok(())
         })
         .await;
-        assert!(replica.snapshot().await.unwrap().pending_uploads > 0);
+        let snapshot = replica.snapshot().await.unwrap();
+        let progress = webdav::progress(&replica).await.unwrap();
+        assert!(progress.pending_uploads > 0);
+        assert_eq!(progress.pending_uploads, snapshot.pending_uploads);
+        assert_eq!(progress.frontier, snapshot.frontier);
         replica.close().await.unwrap();
         let source = path.clone();
         let worker = day_persistence::DatabaseWorker::open(move || {

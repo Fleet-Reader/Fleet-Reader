@@ -13,7 +13,7 @@ day_bridge::bridge! {
         import android.security.keystore.KeyGenParameterSpec;
         import android.security.keystore.KeyProperties;
         import android.util.Base64;
-        import dev.daybrite.day.bridge.DayBridge;
+        import dev.daybrite.day.bridge.DayRuntime;
         import java.security.KeyStore;
         import javax.crypto.Cipher;
         import javax.crypto.KeyGenerator;
@@ -22,7 +22,7 @@ day_bridge::bridge! {
         import java.nio.charset.StandardCharsets;
     "#,body=r#"
         private static SharedPreferences prefs() {
-            return DayBridge.ctx.getSharedPreferences("day_news_credentials",Context.MODE_PRIVATE);
+            return DayRuntime.ctx.getSharedPreferences("day_news_credentials",Context.MODE_PRIVATE);
         }
         private static synchronized SecretKey encryptionKey() throws Exception {
             KeyStore ks=KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
@@ -30,6 +30,9 @@ day_bridge::bridge! {
             if (!ks.containsAlias(alias)) {
                 KeyGenerator gen=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
                 gen.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+                    // A scheduled sync can run with the screen locked after the first device unlock.
+                    // Existing keys already use this default. The encrypted data stays in credential-protected storage.
+                    .setUserAuthenticationRequired(false)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
                 gen.generateKey();
             }

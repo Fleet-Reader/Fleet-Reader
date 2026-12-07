@@ -62,14 +62,8 @@ pub(crate) fn next_unread() -> Command {
         let Some(sc) = daynews_core::try_scene() else {
             return;
         };
-        let before = sc.scope.get_untracked();
-        if daynews_core::open_next_unread() {
-            if before != sc.scope.get_untracked() {
-                navigate(crate::menus::ROUTE_UNREAD);
-            }
-            if cfg!(feature = "appkit") {
-                sc.timeline_focused.set(true);
-            }
+        if daynews_core::open_next_unread() && cfg!(feature = "appkit") {
+            sc.timeline_focused.set(true);
         }
     })
     .image(res::vectors::next_unread)

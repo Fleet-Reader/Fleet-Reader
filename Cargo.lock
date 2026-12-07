@@ -791,6 +791,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "day-part-background"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1f50a9e83295ed9d9bfb1c8815d5eac75b6c6d64f4a8d959ce966a4599faae5"
+dependencies = [
+ "day-bridge",
+ "day-build",
+ "day-platform-android",
+ "day-process",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "day-part-clipboard"
 version = "0.7.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -834,6 +848,35 @@ dependencies = [
  "tokio-tungstenite",
  "url",
  "webpki-roots",
+]
+
+[[package]]
+name = "day-part-local-notify"
+version = "0.7.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75186265f57ca211810e680c9be06f7405eacf111bdd4a76d5d064b45a2d5dfb"
+dependencies = [
+ "block2",
+ "day-bridge",
+ "day-build",
+ "day-platform-android",
+ "day-process",
+ "objc2",
+ "objc2-foundation",
+ "objc2-user-notifications",
+]
+
+[[package]]
+name = "day-part-permissions"
+version = "0.7.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a632837a650138327099e1a96ea50558bc0e467adb37f08c73a9d85d02eefa17"
+dependencies = [
+ "block2",
+ "day-bridge",
+ "day-build",
+ "day-platform-android",
+ "objc2",
 ]
 
 [[package]]
@@ -1426,7 +1469,9 @@ dependencies = [
  "day-core",
  "day-localization",
  "day-model",
+ "day-part-preferences",
  "day-persistence",
+ "day-platform-android",
  "day-process",
  "day-reactive",
  "day-spec",
@@ -1436,8 +1481,10 @@ dependencies = [
  "daynews-opml",
  "daynews-sync",
  "daynews-time",
+ "futures-lite",
  "futures-util",
  "log",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -1448,11 +1495,13 @@ dependencies = [
 name = "daynews-credentials"
 version = "0.3.4"
 dependencies = [
+ "core-foundation 0.10.1",
  "day-bridge",
  "day-build",
  "day-platform-android",
  "day-toolkit-material",
  "keyring",
+ "security-framework-sys",
 ]
 
 [[package]]
@@ -1784,12 +1833,16 @@ dependencies = [
  "day-async",
  "day-build",
  "day-core",
+ "day-part-background",
  "day-part-http",
+ "day-part-local-notify",
+ "day-part-permissions",
  "day-piece-appfair",
  "day-piece-charts",
  "day-piece-settings",
  "day-piece-webdav-settings",
  "day-piece-webview",
+ "day-process",
  "day-spec",
  "daynews-core",
  "daynews-db",
@@ -3683,7 +3736,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
 dependencies = [
+ "bitflags",
+ "block2",
  "objc2",
+ "objc2-core-location",
  "objc2-foundation",
 ]
 

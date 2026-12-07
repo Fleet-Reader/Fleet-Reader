@@ -4,9 +4,9 @@
 name: feedbin-sync
 description: Native account login, preview, article import and reading.
 flow:
-  - navigate: { route: settings/accounts, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
+  - navigate: { route: settings/feedbin, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - toolbar: { item: settings, only_on: [ios-uikit, android-material, harmony-arkui] }
-  - tap: { id: prefs_group:accounts, only_on: [ios-uikit, android-material, harmony-arkui] }
+  - tap: { id: prefs_group:feedbin, only_on: [ios-uikit, android-material, harmony-arkui] }
   - wait_for: { id: sync_username, skip_on: [web-dom] }
   - screenshot: { name: sync-login, window: day.preferences, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - screenshot: { name: sync-login, only_on: [ios-uikit, android-material, harmony-arkui] }

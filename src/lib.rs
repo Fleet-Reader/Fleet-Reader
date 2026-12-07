@@ -9,6 +9,9 @@ use day::prelude::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod accounts;
+#[cfg(not(target_arch = "wasm32"))]
+mod activity;
+mod badges;
 mod commands;
 mod dashboard;
 mod extraction;
@@ -18,6 +21,8 @@ mod format;
 mod http_fixtures;
 mod load_diagnostics;
 mod menus;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+mod mobile;
 mod reader;
 mod reader_menu;
 mod reader_options;
@@ -420,6 +425,19 @@ fn bind_sidebar_scope(section: Signal<Option<String>>, sc: daynews_core::NewsSce
     if let Some(scope) = section.get_untracked().as_deref().and_then(scope_for_key) {
         daynews_core::select_scope(scope);
     }
+    // The global Next Unread lookup can finish after the menu handler returns. Follow
+    // the originating scene directly. A sidebar click on the same feed means “overview”,
+    // so updating the route here must not go through the sidebar's click binding.
+    watch(
+        move || sc.scope.get(),
+        move |scope, _| {
+            if *scope == Scope::Unread
+                && section.with_untracked(|key| key.as_deref() != Some(menus::ROUTE_UNREAD))
+            {
+                section.set(Some(menus::ROUTE_UNREAD.to_owned()));
+            }
+        },
+    );
     watch(
         move || section.get(),
         move |key, _| {
@@ -522,6 +540,23 @@ mod navigation_tests {
         section.set(Some("feed:9".into()));
         day::reactive::flush_sync();
         assert_eq!(scene.scope.get_untracked(), Scope::Feed(9));
+        // A lookup finishes for the original window while a different one has focus.
+        // Its sidebar follows the result without treating it as a feed re-selection.
+        other_owner.enter(|| {
+            batch(|| {
+                scene.scope.set(Scope::Unread);
+                scene.selected.set(Some(17));
+                scene.reader_open.set(true);
+            });
+            day::reactive::flush_sync();
+        });
+        assert_eq!(
+            section.get_untracked().as_deref(),
+            Some(menus::ROUTE_UNREAD)
+        );
+        assert_eq!(scene.selected.get_untracked(), Some(17));
+        assert!(scene.reader_open.get_untracked());
+        assert_eq!(other.selected.get_untracked(), None);
         other_owner.dispose();
         owner.dispose();
     }

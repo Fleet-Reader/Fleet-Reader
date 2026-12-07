@@ -3,7 +3,11 @@
 //! live on one database worker. Committed, owned projections are the only bridge.
 use day_core::Ambient;
 use day_model::Source;
+#[cfg(feature = "experimental-webdav")]
+mod background;
 mod refresh;
+#[cfg(feature = "experimental-webdav")]
+pub use background::{BackgroundResult, background_refresh, background_sync_pending};
 #[cfg(feature = "feedbin")]
 mod sync;
 #[cfg(not(feature = "feedbin"))]
@@ -21,9 +25,9 @@ pub use sync::*;
 use day_persistence::{DatabaseWorker, DbError, ModelContainer, Pred};
 use day_reactive::Binding;
 use day_reactive::{Effect, Signal, batch, watch};
+use daynews_db::ArticleFilter;
 use daynews_db::{
     Article, ArticleFields, ArticleRelations, Db, FeedFields, IncomingArticle, Scope,
-    timeline_fetch,
 };
 pub use daynews_db::{FeedSort, Scope as TimelineScope, article_id, feed_id, folder_id, tag_id};
 use futures_util::{
@@ -167,7 +171,7 @@ pub struct NewsScene {
     /// this is the push gate for the reader page, and the platform's back writes it false;
     /// wide layouts keep the reader pane on screen and ignore it.
     pub reader_open: Signal<bool>,
-    pub search: Signal<String>,
+    pub search: Signal<ArticleFilter>,
     /// Articles marked read while the unread scope shows them: they stay visible (their dot
     /// clears in place) until the scope or search changes, which is NetNewsWire's rule, or a
     /// phone's list closes. The timeline fetch ORs these ids back into the unread predicate.
@@ -182,8 +186,6 @@ struct Store {
     format_status: RefCell<Option<StatusFormatter>>,
     ready: Signal<bool>,
     opening: RefCell<Option<OpeningWorker>>,
-    refresh_slots: [futures_util::lock::Mutex<()>; 4],
-    scheduled_feeds: RefCell<HashSet<u64>>,
     can_undo: Signal<bool>,
     can_redo: Signal<bool>,
 }
@@ -196,8 +198,6 @@ impl Ambient for StoreHandle {
             format_status: RefCell::new(None),
             opening: RefCell::new(None),
             ready: Signal::new(false),
-            refresh_slots: std::array::from_fn(|_| futures_util::lock::Mutex::new(())),
-            scheduled_feeds: RefCell::new(HashSet::new()),
             can_undo: Signal::new(false),
             can_redo: Signal::new(false),
         }))
@@ -279,7 +279,7 @@ impl Ambient for NewsScene {
             timeline_focused: Signal::new(false),
             article: Signal::new(None),
             reader_open: Signal::new(false),
-            search: Signal::new(String::new()),
+            search: Signal::new(ArticleFilter::default()),
             sticky_read: Signal::new(vec![]),
         };
         wire_scene(sc);
@@ -301,10 +301,6 @@ fn scoped_task(future: impl std::future::Future<Output = ()> + 'static) {
 }
 fn wire_scene(sc: NewsScene) {
     let st = store();
-    watch(
-        move || sc.search.get(),
-        move |_, _| sc.sticky_read.set(vec![]),
-    );
     Effect::new(move || {
         if !st.ready.get() {
             return;
@@ -599,12 +595,12 @@ fn sidebar_snapshot(db: &ModelContainer) -> Result<SidebarSnapshot, DbError> {
 fn timeline_snapshot(
     db: &ModelContainer,
     scope: Scope,
-    search: &str,
+    search: &ArticleFilter,
     sticky: &[u64],
 ) -> Result<(Vec<ArticleSummary>, usize), DbError> {
-    let mut fetch = timeline_fetch(scope, search, TIMELINE_LIMIT);
+    let mut fetch = search.fetch(scope, TIMELINE_LIMIT);
     if scope == Scope::Unread && !sticky.is_empty() {
-        fetch = timeline_fetch(Scope::All, search, TIMELINE_LIMIT);
+        fetch = search.fetch(Scope::All, TIMELINE_LIMIT);
         fetch.pred =
             fetch.pred & (daynews_db::scope_pred(Scope::Unread) | Pred::IdIn(sticky.to_vec()));
     }
@@ -704,6 +700,11 @@ fn reader_snapshot(db: &ModelContainer, id: u64) -> Result<Option<StoredArticle>
 pub fn select_scope(scope: Scope) {
     let sc = scene();
     batch(|| {
+        if sc.scope.get_untracked() != scope
+            && sc.search.with_untracked(|f| !f.selected_words().is_empty())
+        {
+            sc.search.set(ArticleFilter::default());
+        }
         sc.scope.set(scope);
         sc.selected.set(None);
         sc.reader_open.set(false);
@@ -716,8 +717,21 @@ pub fn select_scope(scope: Scope) {
 pub fn release_sticky_read() {
     scene().sticky_read.set(vec![]);
 }
+impl NewsScene {
+    /// A new filter starts a fresh unread list. Clear retained rows in the same edit so
+    /// a later search reaction cannot discard an article opened by Next Unread.
+    pub fn set_filter(self, filter: ArticleFilter) {
+        if self.search.with_untracked(|current| *current != filter) {
+            batch(|| {
+                self.sticky_read.set(Vec::new());
+                self.search.set(filter);
+            });
+        }
+    }
+}
+
 pub fn set_search(text: &str) {
-    scene().search.set(text.to_owned());
+    scene().set_filter(ArticleFilter::Text(text.to_owned()));
 }
 pub fn open_article(id: u64) {
     let sc = scene();
@@ -774,7 +788,7 @@ pub fn open_next_unread() -> bool {
             {
                 batch(|| {
                     sc.scope.set(Scope::Unread);
-                    sc.search.set(String::new());
+                    sc.set_filter(ArticleFilter::default());
                     sc.sticky_read.set(vec![id]);
                     sc.selected.set(Some(id));
                     sc.reader_open.set(true);
@@ -945,7 +959,10 @@ pub async fn subscribe_discovered(
         })
         .await
         .map_err(|e| e.to_string())?;
-    if !apply_update(worker.clone(), id, url, Ok(update)).await {
+    if !apply_update(worker.clone(), id, url, Ok(update))
+        .await
+        .map_err(|e| e.to_string())?
+    {
         return Err("subscription import failed".into());
     }
     update_undo(&worker).await;
@@ -1075,16 +1092,45 @@ fn asset_candidates(name: &str, locale: &str) -> Vec<String> {
     paths
 }
 
+// Foreground and OS-delivered work share publisher identity and the four HTTP slots, even
+// when the OS starts a task on a separate thread while the reader is open.
+static FETCHING: std::sync::LazyLock<std::sync::Mutex<HashSet<u64>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashSet::new()));
+static FETCH_SLOTS: [futures_util::lock::Mutex<()>; 4] =
+    [const { futures_util::lock::Mutex::new(()) }; 4];
+
+struct FeedLease(u64);
+impl FeedLease {
+    fn try_claim(id: u64) -> Option<Self> {
+        let inserted = FETCHING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id);
+        inserted.then(|| Self(id))
+    }
+}
+impl Drop for FeedLease {
+    fn drop(&mut self) {
+        FETCHING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+async fn fetch_slot() -> futures_util::lock::MutexGuard<'static, ()> {
+    futures_util::future::select_all(FETCH_SLOTS.iter().map(|slot| Box::pin(slot.lock())))
+        .await
+        .0
+}
+
 struct UpdatingFeed {
-    store: std::rc::Rc<Store>,
-    id: u64,
+    lease: FeedLease,
     active: Signal<HashMap<u64, Option<f64>>>,
 }
 impl Drop for UpdatingFeed {
     fn drop(&mut self) {
-        self.store.scheduled_feeds.borrow_mut().remove(&self.id);
         self.active.update(|ids| {
-            ids.remove(&self.id);
+            ids.remove(&self.lease.0);
         });
     }
 }
@@ -1112,22 +1158,12 @@ async fn refresh_one(id: u64, url: String) -> bool {
             return true;
         }
     }
-    let store = store();
-    if !store.scheduled_feeds.borrow_mut().insert(id) {
+    let Some(lease) = FeedLease::try_claim(id) else {
         return true;
-    }
-    let active = state().updating_feeds;
-    let _updating = UpdatingFeed {
-        store: store.clone(),
-        id,
-        active,
     };
-    // Subscription fetches and full/manual refreshes share the same four native exchanges.
-    let (_slot, _, waiting) = futures_util::future::select_all(
-        store.refresh_slots.iter().map(|slot| Box::pin(slot.lock())),
-    )
-    .await;
-    drop(waiting);
+    let active = state().updating_feeds;
+    let _updating = UpdatingFeed { lease, active };
+    let _slot = fetch_slot().await;
     let worker = match ready_worker().await {
         Ok(w) => w,
         Err(e) => {
@@ -1179,6 +1215,19 @@ async fn refresh_one(id: u64, url: String) -> bool {
             last_modified,
         }
     };
+    let source = state().feeds.with(|feeds| {
+        feeds
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| f.title.clone())
+            .unwrap_or_default()
+    });
+    let start_source = source.clone();
+    day_async::spawn_blocking(move || {
+        crate::activity::record("fetch", &start_source, "started", "")
+    })
+    .await
+    .ok();
     let result = if url.starts_with("asset:") {
         preview_feed(&url)
             .await
@@ -1214,7 +1263,33 @@ async fn refresh_one(id: u64, url: String) -> bool {
         )
         .await
     };
-    apply_update(worker, id, url, result).await
+    let (outcome, detail) = fetch_outcome(&result);
+    let applied = apply_update(worker, id, url, result).await;
+    let (outcome, detail) = if applied.is_err() {
+        ("error", "db.write".into())
+    } else {
+        (outcome, detail)
+    };
+    day_async::spawn_blocking(move || crate::activity::record("fetch", &source, outcome, &detail))
+        .await
+        .ok();
+    match applied {
+        Ok(ok) => ok,
+        Err(e) => {
+            report(e);
+            false
+        }
+    }
+}
+
+fn fetch_outcome(
+    result: &Result<daynews_feed::FeedUpdate, daynews_feed::FeedError>,
+) -> (&'static str, String) {
+    match result {
+        Ok(daynews_feed::FeedUpdate::Modified(_, _, _)) => ("updated", String::new()),
+        Ok(daynews_feed::FeedUpdate::NotModified(_)) => ("unchanged", String::new()),
+        Err(error) => ("error", error.diagnostic()),
+    }
 }
 
 async fn apply_update(
@@ -1222,8 +1297,8 @@ async fn apply_update(
     id: u64,
     url: String,
     result: Result<daynews_feed::FeedUpdate, daynews_feed::FeedError>,
-) -> bool {
-    let applied = worker
+) -> Result<bool, DbError> {
+    worker
         .write(move |container| {
             if !feed_is_current(container, id, &url)? {
                 return Ok(true);
@@ -1289,14 +1364,7 @@ async fn apply_update(
                 })
             })
         })
-        .await;
-    match applied {
-        Ok(ok) => ok,
-        Err(e) => {
-            report(e);
-            false
-        }
-    }
+        .await
 }
 
 /// Import subscriptions, creating folders as needed. Returns (added, already present).
@@ -1410,6 +1478,22 @@ fn fallback_title(url: &str) -> String {
 /// named for the app where its platform keeps app data, or `DAY_DATA_DIR`, which a test or a UI
 /// validation run sets so it never touches a reader's subscriptions.
 pub fn store_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    if day_process::storage::data_dir().is_none() {
+        // Older hosts first publish storage directories when their Activity starts.
+        // Resolve the same application context when WorkManager is first into this process.
+        use day_platform_android::{DayRuntime, with_env};
+        if let Some(path) = with_env(|env| {
+            DayRuntime::filesDirPath(env)
+                .and_then(|s| s.try_to_string(env))
+                .ok()
+        })
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        {
+            return path;
+        }
+    }
     day_process::storage::data_dir().unwrap_or_else(std::env::temp_dir)
 }
 
@@ -1631,15 +1715,11 @@ mod tests {
                 *store.worker.borrow_mut() = Some(worker);
                 let active = state().updating_feeds;
                 for id in 1..=4 {
-                    store.scheduled_feeds.borrow_mut().insert(id);
+                    let lease = FeedLease::try_claim(id).unwrap();
                     active.update(|feeds| {
                         feeds.insert(id, None);
                     });
-                    let guard = UpdatingFeed {
-                        store: store.clone(),
-                        id,
-                        active,
-                    };
+                    let guard = UpdatingFeed { lease, active };
                     day_core::task(std::future::poll_fn(move |_| {
                         let _ = &guard;
                         Poll::Pending
@@ -1647,7 +1727,7 @@ mod tests {
                 }
                 day_core::on_lifecycle(day_spec::Lifecycle::WillTerminate, move || {
                     assert!(active.get_untracked().is_empty());
-                    assert!(store.scheduled_feeds.borrow().is_empty());
+                    assert!(FETCHING.lock().unwrap().is_empty());
                     shutdown();
                 });
                 day_core::dispatch_lifecycle(day_spec::Lifecycle::WillTerminate);
@@ -1681,20 +1761,77 @@ mod tests {
             ("doesnotexist", vec![]),
             ("\" AND (", vec![]),
         ] {
-            let result =
-                wait(worker.read(move |db| timeline_snapshot(db, Scope::All, term, &[]))).unwrap();
+            let result = wait(worker.read(move |db| {
+                timeline_snapshot(db, Scope::All, &ArticleFilter::Text(term.into()), &[])
+            }))
+            .unwrap();
             assert_eq!(result.0.iter().map(|a| a.id).collect::<Vec<_>>(), expected);
         }
         worker.close_blocking().unwrap();
     }
     #[test]
+    fn cloud_words_toggle_independently_and_match_across_indexes() {
+        let worker = seeded();
+        wait(worker.write(|container| {
+            let db = Db {
+                container: container.clone(),
+            };
+            db.upsert_articles(
+                feed_id(URL),
+                URL,
+                &[
+                    item("3", "Móon", "other subject", 300),
+                    item("4", "Moonlight", "celestial", 400),
+                ],
+            );
+            Ok(())
+        }))
+        .unwrap();
+
+        let mut filter = ArticleFilter::default();
+        for (word, visible, titles) in [
+            ("moon", "moon", vec!["Móon", "Moon landing"]),
+            ("celestial", "moon celestial", vec!["Moon landing"]),
+            ("MÓON", "celestial", vec!["Moonlight", "Moon landing"]),
+            (
+                "celestial",
+                "",
+                vec!["Moonlight", "Móon", "Other article", "Moon landing"],
+            ),
+        ] {
+            filter.toggle_word(word);
+            assert_eq!(filter.display_text(), visible);
+            assert_eq!(filter.selected_words().join(" "), visible);
+            let current = filter.clone();
+            let (rows, _) =
+                wait(worker.read(move |db| timeline_snapshot(db, Scope::All, &current, &[])))
+                    .unwrap();
+            assert_eq!(
+                rows.iter()
+                    .map(|a| a.title.as_deref().unwrap())
+                    .collect::<Vec<_>>(),
+                titles
+            );
+        }
+        worker.close_blocking().unwrap();
+    }
+
+    #[test]
     fn independent_search_subscriptions_keep_their_own_scopes() {
         let worker = seeded();
-        let mut moon =
-            wait(worker.observe(|db| timeline_snapshot(db, Scope::All, "moon", &[]))).unwrap();
-        let mut body =
-            wait(worker.observe(|db| timeline_snapshot(db, Scope::All, "uniqueparallax", &[])))
-                .unwrap();
+        let mut moon = wait(worker.observe(|db| {
+            timeline_snapshot(db, Scope::All, &ArticleFilter::Text("moon".into()), &[])
+        }))
+        .unwrap();
+        let mut body = wait(worker.observe(|db| {
+            timeline_snapshot(
+                db,
+                Scope::All,
+                &ArticleFilter::Text("uniqueparallax".into()),
+                &[],
+            )
+        }))
+        .unwrap();
         assert_eq!(
             wait(moon.next()).unwrap().unwrap().value.0[0].id,
             article_id(URL, "1")
@@ -1725,9 +1862,14 @@ mod tests {
             Ok(())
         }))
         .unwrap();
-        let (rows, count) = wait(
-            worker.read(|db| timeline_snapshot(db, Scope::Unread, "", &[article_id(URL, "1")])),
-        )
+        let (rows, count) = wait(worker.read(|db| {
+            timeline_snapshot(
+                db,
+                Scope::Unread,
+                &ArticleFilter::Text("".into()),
+                &[article_id(URL, "1")],
+            )
+        }))
         .unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(count, 1);
@@ -1735,9 +1877,14 @@ mod tests {
         assert_eq!(sidebar.0[0].unread, 1);
         assert_eq!(sidebar.3, 1);
         assert_eq!(sidebar.6, 2);
-        let filtered = wait(
-            worker.read(|db| timeline_snapshot(db, Scope::Unread, "moon", &[article_id(URL, "1")])),
-        )
+        let filtered = wait(worker.read(|db| {
+            timeline_snapshot(
+                db,
+                Scope::Unread,
+                &ArticleFilter::Text("moon".into()),
+                &[article_id(URL, "1")],
+            )
+        }))
         .unwrap();
         assert_eq!(filtered.0.len(), 1);
         assert!(filtered.0[0].is_read);
@@ -1828,13 +1975,21 @@ mod tests {
         for i in 0..100 {
             let term = format!("obsolete{i}");
             drop(
-                wait(worker.observe(move |db| timeline_snapshot(db, Scope::All, &term, &[])))
-                    .unwrap(),
+                wait(worker.observe(move |db| {
+                    timeline_snapshot(db, Scope::All, &ArticleFilter::Text(term.clone()), &[])
+                }))
+                .unwrap(),
             );
         }
-        let mut current =
-            wait(worker.observe(|db| timeline_snapshot(db, Scope::All, "uniqueparallax", &[])))
-                .unwrap();
+        let mut current = wait(worker.observe(|db| {
+            timeline_snapshot(
+                db,
+                Scope::All,
+                &ArticleFilter::Text("uniqueparallax".into()),
+                &[],
+            )
+        }))
+        .unwrap();
         let result = wait(current.next()).unwrap().unwrap().value;
         assert_eq!(result.0.len(), 1);
         assert_eq!(result.0[0].id, article_id(URL, "2"));

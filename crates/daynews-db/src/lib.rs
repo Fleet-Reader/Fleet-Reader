@@ -14,6 +14,7 @@
 //! OPML, or refetching a feed therefore cannot create duplicates (the id already exists),
 //! and read state survives every refresh because an existing article is never touched.
 
+pub mod background;
 pub mod dashboard;
 mod polling;
 pub mod sync;
@@ -319,17 +320,77 @@ pub fn timeline_fetch(scope: Scope, search: &str, limit: usize) -> Fetch {
         // and the match is one id list SQLite builds once. Crossing the `body` relation instead
         // compiles to a subquery correlated per article, which made a common word ("Apple", as
         // a word-cloud tap searches for) five times slower than a rare one.
-        f = f.filter(
-            Article::fts().matches(q.clone())
-                | Pred::Raw(
-                    "articles.id IN (SELECT rowid FROM article_bodies_fts \
-                     WHERE article_bodies_fts MATCH ?)"
-                        .into(),
-                    vec![Value::Text(q)],
-                ),
-        );
+        f = f.filter(search_index_match(q));
     }
     f
+}
+
+fn search_index_match(query: String) -> Pred {
+    Article::fts().matches(query.clone()) | Pred::Raw(
+        "articles.id IN (SELECT rowid FROM article_bodies_fts WHERE article_bodies_fts MATCH ?)".into(),
+        vec![Value::Text(query)],
+    )
+}
+
+/// A toolbar search supports prefix completion while cloud selections match whole indexed words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArticleFilter {
+    Text(String),
+    Words(Vec<String>),
+}
+
+impl Default for ArticleFilter {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+
+impl ArticleFilter {
+    pub fn display_text(&self) -> String {
+        match self {
+            Self::Text(text) => text.clone(),
+            Self::Words(words) => words.join(" "),
+        }
+    }
+
+    pub fn selected_words(&self) -> &[String] {
+        match self {
+            Self::Text(_) => &[],
+            Self::Words(words) => words,
+        }
+    }
+
+    pub fn toggle_word(&mut self, word: &str) {
+        let Self::Words(words) = self else {
+            *self = Self::Words(vec![word.to_owned()]);
+            return;
+        };
+        let key = dashboard::fold(word);
+        if let Some(index) = words.iter().position(|term| dashboard::fold(term) == key) {
+            words.remove(index);
+            if words.is_empty() {
+                *self = Self::default();
+            }
+        } else {
+            words.push(word.to_owned());
+        }
+    }
+
+    pub fn fetch(&self, scope: Scope, limit: usize) -> Fetch {
+        match self {
+            Self::Text(text) => timeline_fetch(scope, text, limit),
+            Self::Words(words) => {
+                let mut fetch = timeline_fetch(scope, "", limit);
+                // Each selected word can match either index. For example, one can be in
+                // the title and another in the body of the same article.
+                for word in words {
+                    let escaped = word.replace('"', "\"\"");
+                    fetch = fetch.filter(search_index_match(format!("\"{escaped}\"")));
+                }
+                fetch
+            }
+        }
+    }
 }
 
 /// Turn user text into an FTS5 query. Everything is quoted as a phrase and the last token gets
@@ -438,6 +499,11 @@ impl Db {
         // articles they occur in. Created here, on the writable connection, because the
         // database worker answers reads on a read-only one.
         db.container.try_with_connection(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS background_feed_attempts(
+                feed INTEGER PRIMARY KEY REFERENCES feeds(id) ON DELETE CASCADE,
+                run INTEGER NOT NULL, attempted_at INTEGER NOT NULL)",
+            )?;
             conn.execute(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts_terms \
                  USING fts5vocab(articles_fts, instance)",

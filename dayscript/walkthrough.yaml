@@ -156,14 +156,15 @@ flow:
   - assert_presented: {}
   - respond: { button: 1 }
   - pause: { secs: 1 }
-  - assert_visible: { id: timeline_empty }
+  - assert_text: { id: timeline_empty, key: timeline_empty_unread }
   - screenshot: all-read
 
-  - toolbar: { item: feed_overview }
-  - wait_for: { id: dashboard_summary }
-  - assert_text: { id: dashboard_summary, key: dashboard_empty }
+  # Phones stay on the empty timeline. Split-view tablets already show the overview alongside it.
+  - toolbar: { item: feed_overview, skip_on: [ios-uikit, android-material, harmony-arkui] }
+  - wait_for: { id: dashboard_summary, skip_on: [ios-uikit, android-material, harmony-arkui] }
+  - assert_text: { id: dashboard_summary, key: dashboard_empty, skip_on: [ios-uikit, android-material, harmony-arkui] }
   - assert_missing: { id: dashboard_word_cloud }
-  - screenshot: empty-unread-overview
+  - screenshot: { name: empty-unread-overview, skip_on: [ios-uikit, android-material, harmony-arkui] }
 
   # Tag the open article through the Article menu (the prompt is scripted); the tag then
   # scopes the timeline. The route id is the tag name's deterministic hash

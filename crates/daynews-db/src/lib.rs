@@ -873,6 +873,16 @@ impl Db {
         id
     }
 
+    /// Remove the tag and its article memberships. The articles themselves stay in the library.
+    pub fn delete_tag(&self, id: u64) -> Result<(), DbError> {
+        // A foreign-key cascade sees persisted rows only. Unlink through the relation so
+        // memberships added since the last save are removed in the same edit as well.
+        if let Some(tag) = self.container.try_get::<Tag>(id)? {
+            tag.articles().clear();
+        }
+        self.container.delete::<Tag>(id)
+    }
+
     /// One past the current largest `position`, so new rows land last.
     fn next_position<M: day_persistence::Model>(&self, col: day_persistence::Col<f64>) -> f64 {
         let last = self

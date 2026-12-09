@@ -495,6 +495,42 @@ fn tags_cross_articles_and_scope_the_timeline() {
 }
 
 #[test]
+fn deleting_a_tag_removes_its_memberships_and_preserves_the_articles() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tags.db");
+    let db = Db::open(&path).unwrap();
+    let url = "https://fixture.example/tag-deletion";
+    let feed = db.add_feed(url, "Fixture", None);
+    db.upsert_articles(
+        feed,
+        url,
+        &[item("a", "A", "one", 1), item("b", "B", "two", 2)],
+    );
+    let a = article_id(url, "a");
+    let b = article_id(url, "b");
+    let removed = db.add_tag("Removed");
+    let kept = db.add_tag("Kept");
+    db.set_tagged(a, removed, true);
+    db.container.save().unwrap();
+    db.set_tagged(b, removed, true);
+    db.set_tagged(b, kept, true);
+
+    db.delete_tag(removed).unwrap();
+    assert!(db.container.get::<daynews_db::Tag>(removed).is_none());
+    db.container.save().unwrap();
+    drop(db);
+    let db = Db::open(&path).unwrap();
+    assert!(db.container.get::<daynews_db::Tag>(removed).is_none());
+    assert_eq!(titles(&db, Scope::Tag(kept), ""), ["B"]);
+    assert_eq!(titles(&db, Scope::Feed(feed), ""), ["B", "A"]);
+    assert!(db.body(a).is_some() && db.body(b).is_some());
+    // A tag recreated with this name has the same ID. Old links must stay gone.
+    assert_eq!(db.add_tag("Removed"), removed);
+    assert!(titles(&db, Scope::Tag(removed), "").is_empty());
+    db.delete_tag(removed).unwrap();
+}
+
+#[test]
 fn retention_prunes_old_read_articles_but_never_starred_or_tagged() {
     let db = Db::open_in_memory().unwrap();
     let url = "https://e.example/f";

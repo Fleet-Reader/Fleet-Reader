@@ -17,6 +17,19 @@ pub use legacy::*;
 /// The library's file name in the app's data directory ([`store_dir`]).
 pub const LIBRARY: &str = "library.db";
 
+// Error diagnostics are data. The application supplies a localized presentation on the UI.
+#[derive(Clone, Copy)]
+pub struct StorageError(pub day_reactive::Signal<Option<String>>);
+impl day_core::Ambient for StorageError {
+    fn create() -> Self {
+        Self(day_reactive::Signal::new(None))
+    }
+}
+fn report(error: day_persistence::DbError) {
+    use day_core::Ambient;
+    StorageError::app().0.set(Some(error.to_string()));
+}
+
 /// Only the selected article identities affect the vocabulary. Changes to polling metadata
 /// or to read marks outside All Unread can leave a count in progress.
 fn cloud_members(

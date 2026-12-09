@@ -154,7 +154,6 @@ pub fn root() -> impl Piece {
         });
         day::on_lifecycle(Lifecycle::WillTerminate, daynews_core::shutdown);
     }
-    #[cfg(not(target_arch = "wasm32"))]
     Effect::new(|| {
         if let Some(error) = daynews_core::StorageError::app().0.get() {
             daynews_core::state()
@@ -266,11 +265,12 @@ fn shell_body(
         // host's chrome (docs/toolbars.md): the sidebar column on a desktop, the root
         // list's bar when it collapses. The article's commands are on the reader.
         .toolbar(move || menu_scope.enter(|| toolbar::feed_items(list_shown)))
-        .icon_progress(move || {
+        // A spinner stands in for a feed's unread count while its articles are fetched.
+        .badge_spinner(move || {
             st.updating_feeds
                 .get()
-                .into_iter()
-                .map(|(id, progress)| (Some(format!("feed:{id}")), progress))
+                .into_keys()
+                .map(|id| Some(format!("feed:{id}")))
                 .collect()
         })
         // Search moved off the toolbar when day replaced `toolbar_search` with `.searchable()`:
@@ -380,11 +380,14 @@ fn shell_body(
             res::str::nav_tags_section(),
             nav_items(
                 move || st.tags.get(),
-                |t: &daynews_core::TagRow| {
-                    item(format!("tag:{}", t.id), t.name.clone())
-                        .icon(res::images::sidebar_starred)
-                        .icon_tint(Color::hex(0xE8940A))
-                        .badge(count(t.count))
+                move |t: &daynews_core::TagRow| {
+                    menu_scope.enter(|| {
+                        item(format!("tag:{}", t.id), t.name.clone())
+                            .icon(res::images::sidebar_starred)
+                            .icon_tint(Color::hex(0xE8940A))
+                            .badge(count(t.count))
+                            .context_menu([menus::delete_tag_item(Some(t.id))])
+                    })
                 },
             ),
         )

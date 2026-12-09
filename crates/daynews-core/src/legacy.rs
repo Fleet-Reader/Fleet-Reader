@@ -766,6 +766,12 @@ pub fn toggle_tag(article: u64, name: &str) {
     });
 }
 
+pub fn delete_tag(id: u64) {
+    if let Some(Err(error)) = with_db(|db| db.delete_tag(id)) {
+        crate::report(error);
+    }
+}
+
 /// "Mark All as Read" for whatever the sidebar has selected.
 pub fn mark_scope_read(read: bool) {
     let sc = scene();

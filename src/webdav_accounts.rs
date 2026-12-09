@@ -152,102 +152,76 @@ fn advanced(space_id: Signal<String>, reqwest: Signal<bool>) -> impl Piece {
             )
         })
     };
-    let advanced = Signal::new(false);
-    column((
-        button(res::str::dav_advanced())
-            .plain()
-            .icon(move || {
-                if advanced.get() {
-                    Symbol::Down
-                } else {
-                    Symbol::Forward
-                }
-            })
-            .action(move || advanced.set(!advanced.get_untracked()))
-            .id(day::id!(dav_advanced))
+    day_piece_webdav_settings::advanced_section(res::str::dav_advanced(), move || {
+        column((
+            form((section((
+                labeled(
+                    res::str::dav_space_id(),
+                    text_field(space_id)
+                        .read_only(configured)
+                        .id(day::id!(dav_space_id))
+                        .grow(Dimension::Width),
+                ),
+                labeled(
+                    res::str::dav_reqwest(),
+                    toggle(reqwest).id(day::id!(dav_reqwest)),
+                ),
+            ))
+            .footer(res::str::dav_advanced_help()),))
             .grow(Dimension::Width),
-        when(
-            move || advanced.get(),
-            move || {
+            when(configured, move || {
                 column((
-                    form((section((
-                        labeled(
-                            res::str::dav_space_id(),
-                            text_field(space_id)
-                                .read_only(configured)
-                                .id(day::id!(dav_space_id))
-                                .grow(Dimension::Width),
-                        ),
-                        labeled(
-                            res::str::dav_reqwest(),
-                            toggle(reqwest).id(day::id!(dav_reqwest)),
-                        ),
-                    ))
-                    .footer(res::str::dav_advanced_help()),))
+                    button(res::str::dav_copy_space())
+                        .bordered()
+                        .action(move || {
+                            let _ = day::clipboard::set_text(&status.get_untracked().space_id);
+                        })
+                        .id(day::id!(dav_copy_space))
+                        .grow(Dimension::Width),
+                    button(move || {
+                        if status.get().phase == Phase::Paused {
+                            res::str::dav_resume().format()
+                        } else {
+                            res::str::dav_pause().format()
+                        }
+                    })
+                    .bordered()
+                    .enabled(move || {
+                        matches!(
+                            status.get().phase,
+                            Phase::Ready | Phase::Failed | Phase::Attention | Phase::Paused
+                        )
+                    })
+                    .action(move || webdav::pause(status.get_untracked().phase != Phase::Paused))
+                    .id(day::id!(dav_pause))
                     .grow(Dimension::Width),
-                    when(configured, move || {
-                        column((
-                            button(res::str::dav_copy_space())
-                                .bordered()
-                                .action(move || {
-                                    let _ =
-                                        day::clipboard::set_text(&status.get_untracked().space_id);
-                                })
-                                .id(day::id!(dav_copy_space))
-                                .grow(Dimension::Width),
-                            button(move || {
-                                if status.get().phase == Phase::Paused {
-                                    res::str::dav_resume().format()
-                                } else {
-                                    res::str::dav_pause().format()
+                    label(move || res::str::sync_pending(status.get().pending as f64).format())
+                        .font(Font::Footnote)
+                        .id(day::id!(dav_pending)),
+                    button(res::str::dav_disconnect())
+                        .bordered()
+                        .enabled(move || !busy())
+                        .action(|| {
+                            let dialog = alert(res::str::dav_disconnect())
+                                .message(res::str::dav_disconnect_message())
+                                .destructive(res::str::dav_disconnect_confirm(), ())
+                                .cancel(res::str::sync_cancel());
+                            day::task(async move {
+                                if dialog.present().await.is_some() {
+                                    webdav::disconnect();
                                 }
-                            })
-                            .bordered()
-                            .enabled(move || {
-                                matches!(
-                                    status.get().phase,
-                                    Phase::Ready | Phase::Failed | Phase::Attention | Phase::Paused
-                                )
-                            })
-                            .action(move || {
-                                webdav::pause(status.get_untracked().phase != Phase::Paused)
-                            })
-                            .id(day::id!(dav_pause))
-                            .grow(Dimension::Width),
-                            label(move || {
-                                res::str::sync_pending(status.get().pending as f64).format()
-                            })
-                            .font(Font::Footnote)
-                            .id(day::id!(dav_pending)),
-                            button(res::str::dav_disconnect())
-                                .bordered()
-                                .enabled(move || !busy())
-                                .action(|| {
-                                    let dialog = alert(res::str::dav_disconnect())
-                                        .message(res::str::dav_disconnect_message())
-                                        .destructive(res::str::dav_disconnect_confirm(), ())
-                                        .cancel(res::str::sync_cancel());
-                                    day::task(async move {
-                                        if dialog.present().await.is_some() {
-                                            webdav::disconnect();
-                                        }
-                                    });
-                                })
-                                .id(day::id!(dav_disconnect))
-                                .grow(Dimension::Width),
-                        ))
-                        .spacing(Space::M)
-                        .align(HAlign::Leading)
-                        .grow(Dimension::Width)
-                    }),
+                            });
+                        })
+                        .id(day::id!(dav_disconnect))
+                        .grow(Dimension::Width),
                 ))
                 .spacing(Space::M)
                 .align(HAlign::Leading)
                 .grow(Dimension::Width)
-            },
-        ),
-    ))
-    .spacing(Space::M)
-    .align(HAlign::Leading)
-    .grow(Dimension::Width)
+            }),
+        ))
+        .spacing(Space::M)
+        .align(HAlign::Leading)
+        .grow(Dimension::Width)
+    })
 }

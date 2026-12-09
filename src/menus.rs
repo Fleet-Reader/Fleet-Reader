@@ -106,6 +106,7 @@ pub fn install() {
                     menu_separator(),
                     menu_item(res::str::unsubscribe())
                         .action(|| with_selected_feed(daynews_core::unsubscribe)),
+                    delete_tag_item(None),
                 ],
             ),
             sub_menu(
@@ -229,6 +230,44 @@ fn selected_feed_collection_menu() -> MenuEntry {
         Some(feed) => crate::feed_list::collection_menu(feed, folder),
         None => sub_menu(res::str::collection_menu(), vec![]).enabled(false),
     }
+}
+
+/// A row menu owns its tag. The app menu resolves the focused sidebar's selection when invoked.
+pub(crate) fn delete_tag_item(row: Option<u64>) -> MenuEntry {
+    let target = move || {
+        row.or_else(|| {
+            let sidebar = crate::site_browser::FeedSelection::current()?;
+            match sidebar
+                .section
+                .with(|key| key.as_deref().and_then(crate::scope_for_key))
+            {
+                Some(Scope::Tag(tag)) => Some(tag),
+                _ => None,
+            }
+        })
+    };
+    menu_item(res::str::delete_tag())
+        .id(day::id!(delete_tag))
+        .enabled(move || target().is_some())
+        .action(move || {
+            let Some(id) = target() else { return };
+            let name = daynews_core::state().tags.with_untracked(|tags| {
+                tags.iter()
+                    .find(|tag| tag.id == id)
+                    .map(|tag| tag.name.clone())
+            });
+            let Some(name) = name else { return };
+            let dialog = confirm(res::str::delete_tag_title(name.as_str()))
+                .message(res::str::delete_tag_message())
+                .confirm_label(res::str::delete_tag())
+                .cancel_label(res::str::cancel_action())
+                .destructive();
+            day::task(async move {
+                if dialog.present().await {
+                    daynews_core::delete_tag(id);
+                }
+            });
+        })
 }
 
 /// A sidebar feed row's context menu: feed commands aimed at the row that was

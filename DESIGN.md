@@ -522,11 +522,11 @@ native parsing and sanitization use worker threads. Four shared permits bound al
 requests, while an in-flight ID set prevents overlapping subscription/manual refreshes.
 Deleted subscriptions are checked before requests and before storing results. RAII clears
 activity and releases permits on completion or cancellation. `SheetsState::updating_feeds`
-is an active-ID map whose optional fraction drives `Nav::icon_progress`, separately from
-row labels, badges and icons. The icon overlay spins while connecting or when the body length
-is unknown/encoded, then fills a circular ring for a trustworthy decoded content length.
-Progress updates are throttled to 100 ms (mode changes and completion are immediate).
-Finishing, failure, removal and cancellation clear the overlay without changing row geometry.
+is an active-ID map whose keys drive `Nav::badge_spinner`, separately from row labels, badges
+and icons: a spinner stands in for the feed's unread count while its articles are fetched.
+The map still records a fraction for a trustworthy decoded content length, throttled to
+100 ms, which the sidebar no longer draws. Finishing, failure, removal and cancellation take
+the spinner away and show the count again.
 At orderly exit, Day cancels pending main-loop tasks before delivering `WillTerminate` to the
 app. This drops `UpdatingFeed` guards while their signals are alive, before `shutdown` drains
 accepted database writes and closes the worker. Stopping the refresh timer alone does not

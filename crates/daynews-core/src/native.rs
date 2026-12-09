@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! UI signals stay on the UI thread; SQLite, migrations, FTS, materialization, and undo
 //! live on one database worker. Committed, owned projections are the only bridge.
+use crate::report;
 use day_core::Ambient;
 use day_model::Source;
 #[cfg(feature = "experimental-webdav")]
@@ -235,17 +236,6 @@ async fn ready_worker() -> Result<DatabaseWorker, DbError> {
             "article store not initialized",
         )),
     }
-}
-// Error diagnostics are data. The application supplies a localized presentation on the UI.
-#[derive(Clone, Copy)]
-pub struct StorageError(pub Signal<Option<String>>);
-impl Ambient for StorageError {
-    fn create() -> Self {
-        Self(Signal::new(None))
-    }
-}
-fn report(error: DbError) {
-    StorageError::app().0.set(Some(error.to_string()));
 }
 
 impl Ambient for SheetsState {
@@ -856,6 +846,10 @@ pub fn toggle_tag(article: u64, name: &str) {
         db.set_tagged(article, tag, !tagged);
         Ok(())
     });
+}
+
+pub fn delete_tag(id: u64) {
+    edit(move |db| db.delete_tag(id));
 }
 pub fn mark_scope_read(read: bool) {
     let sc = scene();

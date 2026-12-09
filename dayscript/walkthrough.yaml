@@ -182,6 +182,13 @@ flow:
   - wait_for: { id: article_row:0, skip_on: [ios-uikit, android-material, harmony-arkui] }
   - screenshot: tag-scope
 
+  # Cancel deletion of a populated tag. Its article must still be available.
+  - menu: { id: delete_tag, skip_on: [ios-uikit, android-material, harmony-arkui] }
+  - assert_presented: { skip_on: [ios-uikit, android-material, harmony-arkui] }
+  - respond: { button: 0, skip_on: [ios-uikit, android-material, harmony-arkui] }
+  - assert_route: { route: "tag:6648694386267937070", skip_on: [ios-uikit, android-material, harmony-arkui] }
+  - assert_visible: { id: article_row:0, skip_on: [ios-uikit, android-material, harmony-arkui] }
+
   # Untag from inside the tag scope: the row leaves the live tag timeline on the spot, and
   # the store returns to untagged so the tag steps above repeat cleanly on the next run.
   # (An aborted run can strand the tag applied; the run after that untags and fails once.)
@@ -191,6 +198,16 @@ flow:
   - respond: { text: "keep", skip_on: [ios-uikit, android-material, harmony-arkui] }
   - pause: { secs: 1 }
   - assert_visible: { id: timeline_empty, skip_on: [ios-uikit, android-material, harmony-arkui] }
+
+  # A context-menu action targets the clicked tag even when All Articles is selected.
+  - navigate: { route: all, only_on: [macos-gtk, macos-qt, linux-gtk, linux-qt] }
+  - context_menu: { id: 'sidebar:item%3Atag%3A6648694386267937070', item_id: delete_tag, only_on: [macos-gtk, macos-qt, linux-gtk, linux-qt] }
+  - respond: { button: 1, only_on: [macos-gtk, macos-qt, linux-gtk, linux-qt] }
+  - assert_route: { route: all, only_on: [macos-gtk, macos-qt, linux-gtk, linux-qt] }
+  - assert_missing: { id: 'sidebar:item%3Atag%3A6648694386267937070', only_on: [macos-gtk, macos-qt, linux-gtk, linux-qt] }
+  # Confirm from the app menu on the other menu-capable targets.
+  - menu: { id: delete_tag, only_on: [macos-appkit, windows-winui, web-dom] }
+  - respond: { button: 1, only_on: [macos-appkit, windows-winui, web-dom] }
 
   # Settings: Day's shared surface (https://daybrite.dev/docs/reference/settings), a window on the
   # desktops and a modal on mobile/web. The mobile gear opens

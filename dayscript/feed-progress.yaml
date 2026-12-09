@@ -8,6 +8,7 @@ flow:
   - wait_for: { id: feed_url }
   - input: { id: feed_url, text: 'http://127.0.0.1:28762/progress/known' }
   - tap: { id: feed_verify }
+  - assert_text: { id: feed_preview_title, text: "Known length fixture", timeout_secs: 20 }
   - tap: { id: feed_subscribe }
   # Subscribing opens the new feed; New Feed is on the feeds page (a phone's bottom bar).
   - navigate: { route: "" }
@@ -15,6 +16,7 @@ flow:
   - wait_for: { id: feed_url }
   - input: { id: feed_url, text: 'http://127.0.0.1:28762/progress/unknown' }
   - tap: { id: feed_verify }
+  - assert_text: { id: feed_preview_title, text: "Unknown length fixture", timeout_secs: 20 }
   - tap: { id: feed_subscribe }
   - pause: { secs: 9 }
   - navigate: { route: all }

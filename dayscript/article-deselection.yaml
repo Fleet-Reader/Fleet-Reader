@@ -37,6 +37,6 @@ flow:
   - assert_text: { id: dashboard_title, key: nav_today }
   - nav_back: { native: true, only_on: [ios-uikit] }
   - nav_back: { native: true, only_on: [ios-uikit] }
-  - assert_missing: { id: nav_reorder_list, only_on: [ios-uikit] }
+  - wait_for: { id: nav_menu, only_on: [ios-uikit] }
   - pause: { secs: 0.5, only_on: [ios-uikit] }
   - screenshot: { name: native-navigation-list, only_on: [ios-uikit] }

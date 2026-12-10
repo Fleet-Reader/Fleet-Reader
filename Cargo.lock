@@ -970,9 +970,9 @@ dependencies = [
 
 [[package]]
 name = "day-piece-webdav-settings"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7aee4a72a386aedae4767fbbda1ae9681ebe30552b192de5f0218fc3c0f8b454"
+checksum = "0be08b50f3c6a034a8ed9ce198605d48159ac922ee1d42421ebc69ba4924cb4c"
 dependencies = [
  "day-app",
  "day-piece-settings",
@@ -981,9 +981,9 @@ dependencies = [
 
 [[package]]
 name = "day-piece-webview"
-version = "0.6.1"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4bda0f80f04ede2fad262e3ae1bced468077386dd39dc96d45f1d99aeb4e4f49"
+checksum = "54237dc5929ee8b67cc3828cc386411ae625bd9ee1e2064ef54b7848dadadb9a"
 dependencies = [
  "block2",
  "cc",
@@ -1159,9 +1159,9 @@ dependencies = [
 
 [[package]]
 name = "day-sync"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1fbe8e08ab636c4accc14dbed0a5cead91ccc229e7ef315b695037205913cb1"
+checksum = "a843b6608dff8fbe7b9b0d064e592ddfc9287ba53196ab7828ac7af2958a4d14"
 dependencies = [
  "day-model",
  "day-persistence",
@@ -1175,9 +1175,9 @@ dependencies = [
 
 [[package]]
 name = "day-sync-webdav"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2dff7aa459a21bb64a95c74b855e6d71d9b71dfc2234c4fbe168f8956ab7d3a3"
+checksum = "93202593fcad37625e65875023f1c9756e78c97662b6bc748e1910602d56ab85"
 dependencies = [
  "day-sync",
  "day-webdav",
@@ -1372,9 +1372,9 @@ dependencies = [
 
 [[package]]
 name = "day-webdav"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "16a58510ce70d5e73114404a1e9abc359b98b72805800f969bf5f3c4cafdfb12"
+checksum = "35bb44a6757b2b74c203fb14a9a0ae4098ebf61472a840c211000e9ad3804d45"
 dependencies = [
  "atomic-waker",
  "day-async",
@@ -1644,7 +1644,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2074,7 +2074,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4436,7 +4436,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4492,7 +4492,7 @@ dependencies = [
  "security-framework 3.7.0",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4806,7 +4806,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4994,10 +4994,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5287,7 +5287,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5608,7 +5608,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -9,19 +9,20 @@ flow:
   - assert_visible: { id: dav_folder }
   - assert_visible: { id: dav_username }
   - assert_visible: { id: dav_password }
-  - scroll_to: { id: dav_connect }
+  # UIKit's native settings table manages scrolling without a Day Scroll ancestor.
+  - scroll_to: { id: dav_connect, skip_on: [ios-uikit] }
   - assert_visible: { id: dav_connect }
-  - scroll_to: { id: dav_sync_interval }
+  - scroll_to: { id: dav_sync_interval, skip_on: [ios-uikit] }
   - assert_visible: { id: dav_sync_interval }
-  - scroll_to: { id: dav_advanced }
+  - scroll_to: { id: dav_advanced, skip_on: [ios-uikit] }
   - assert_missing: { id: dav_space_id }
   - tap: { id: dav_advanced }
-  - scroll_to: { id: dav_space_id }
+  - scroll_to: { id: dav_space_id, skip_on: [ios-uikit] }
   - assert_visible: { id: dav_space_id }
   - assert_visible: { id: dav_reqwest }
-  - scroll_to: { id: dav_status }
+  - scroll_to: { id: dav_status, skip_on: [ios-uikit] }
   - assert_visible: { id: dav_status }
-  - scroll_to: { id: dav_endpoint }
+  - scroll_to: { id: dav_endpoint, skip_on: [ios-uikit] }
   - screenshot: { name: webdav-settings, window: day.preferences, only_on: [macos-appkit] }
   - screenshot: { name: webdav-settings, only_on: [ios-uikit, android-material] }
   - nav_back: { only_on: [ios-uikit, android-material] }

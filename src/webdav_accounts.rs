@@ -152,7 +152,7 @@ fn advanced(space_id: Signal<String>, reqwest: Signal<bool>) -> impl Piece {
             )
         })
     };
-    disclosure_group(res::str::dav_advanced(), move || {
+    day_piece_webdav_settings::advanced_section(res::str::dav_advanced(), move || {
         column((
             form((section((
                 labeled(
@@ -224,6 +224,4 @@ fn advanced(space_id: Signal<String>, reqwest: Signal<bool>) -> impl Piece {
         .align(HAlign::Leading)
         .grow(Dimension::Width)
     })
-    .id(day::id!(dav_advanced))
-    .grow(Dimension::Width)
 }

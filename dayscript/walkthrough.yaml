@@ -367,4 +367,6 @@ flow:
   - select: { id: timeline, index: 0 }
   - wait_for: { id: reader_web }
   - toolbar: { item: star, on: false }
+  # Close the UIKit reader before the next script navigates to the feeds toolbar.
+  - nav_back: { native: true, only_on: [ios-uikit] }
   - dialog_mode: { mode: native }

@@ -1390,7 +1390,7 @@ dependencies = [
 
 [[package]]
 name = "daynews-core"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "day-async",
  "day-core",
@@ -1420,7 +1420,7 @@ dependencies = [
 
 [[package]]
 name = "daynews-credentials"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "core-foundation 0.10.1",
  "day-bridge",
@@ -1433,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "daynews-db"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "day-model",
  "day-persistence",
@@ -1454,7 +1454,7 @@ dependencies = [
 
 [[package]]
 name = "daynews-feed"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "day-async",
  "day-part-http",
@@ -1469,14 +1469,14 @@ dependencies = [
 
 [[package]]
 name = "daynews-opml"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "quick-xml 0.37.5",
 ]
 
 [[package]]
 name = "daynews-sync"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "day-part-http",
@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "daynews-time"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "day-toolkit-dom",
  "libc",
@@ -1754,7 +1754,7 @@ dependencies = [
 
 [[package]]
 name = "fleet-reader"
-version = "0.3.9"
+version = "0.4.0"
 dependencies = [
  "day-app",
  "day-async",

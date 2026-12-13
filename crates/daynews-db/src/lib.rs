@@ -49,9 +49,14 @@ pub struct Folder {
     /// How the sidebar orders this folder's feeds: a [`FeedSort::key`], empty for
     /// [`FeedSort::Priority`].
     pub sort: String,
-    /// The schema still cascades, but [`Db::delete_folder`] releases the feeds first: deleting
-    /// a collection leaves its feeds subscribed, outside any collection.
-    #[model(relation(target = Feed, inverse = "folder", delete = "cascade", ordered = "position"))]
+    /// Deleting a collection leaves its feeds subscribed, outside any collection; ordered by
+    /// [`Feed::collection_position`], the folder's own order.
+    #[model(relation(
+        target = Feed,
+        inverse = "folder",
+        delete = "nullify",
+        ordered = "collection_position"
+    ))]
     pub feeds: Many<Feed>,
 }
 
@@ -513,6 +518,19 @@ impl Db {
         let models = models.with::<day_sync::Bookmark>();
         let container = ModelContainer::open(traced(driver), models)?;
         let db = Db { container };
+        // A partial index holding only the bodies the cloud-words backfill still has to visit:
+        // once a file is caught up it is empty, so the check every open makes costs nothing,
+        // where a plain `IS NULL` scan would page past every body's HTML. (The word-count
+        // backfill already reads `articles.word_count`'s own index.) App-owned, so recreated
+        // here after any table rebuild.
+        db.container.try_with_connection(|conn| {
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS article_bodies_cloud_words_missing \
+                 ON article_bodies(id) WHERE cloud_words IS NULL",
+                &[],
+            )
+            .map(|_| ())
+        })?;
         db.backfill_word_counts()?;
         db.backfill_body_cloud_words()?;
         // The search index's vocabulary, for the dashboard's word cloud (`Db::word_cloud`): a
@@ -681,11 +699,7 @@ impl Db {
             return Ok(());
         };
         let name = folder.name().peek();
-        for feed in self.folder_feeds(Some(id))? {
-            if let Some(row) = self.container.get::<Feed>(feed) {
-                row.folder().write(None);
-            }
-        }
+        // The relation nullifies: the folder's feeds stay subscribed, outside any collection.
         self.container.delete::<Folder>(id)?;
         self.sync_queue_folder_delete(&name)?;
         Ok(())

@@ -354,6 +354,67 @@ fn deleting_a_folder_keeps_its_feeds_outside_any_folder() {
     assert_eq!(db.count(Scope::All).get_untracked(), 1, "articles stayed");
 }
 
+/// The schema itself nullifies, so the feeds survive in the file too, not only in the
+/// container's cache: a reopen still finds them, outside any folder.
+#[test]
+fn a_deleted_folders_feeds_survive_a_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("news.db");
+    let url = "https://a.example/f";
+    let f = {
+        let db = Db::open(&path).unwrap();
+        let tech = db.add_folder("Tech");
+        let f = db.add_feed(url, "A", Some(tech));
+        db.upsert_articles(f, url, &[item("1", "in folder", "x", 1)]);
+        db.delete_folder(tech).unwrap();
+        db.container.save().unwrap();
+        f
+    };
+    let db = Db::open(&path).unwrap();
+    let feed = db
+        .container
+        .get::<daynews_db::Feed>(f)
+        .expect("feed survived the reopen");
+    assert!(feed.folder().peek().is_none());
+    assert_eq!(db.count(Scope::All).get_untracked(), 1, "articles stayed");
+}
+
+/// The open-time backfills find their work through indexes (the body check through a partial
+/// one), so a caught-up file answers "nothing left" without scanning articles or paging past
+/// body HTML.
+#[test]
+fn backfill_checks_read_partial_indexes() {
+    let db = Db::open_in_memory().unwrap();
+    for (sql, index) in [
+        (
+            "EXPLAIN QUERY PLAN SELECT a.id, COALESCE(b.content_html, a.summary, '') FROM articles a \
+             LEFT JOIN article_bodies b ON b.id = a.id WHERE a.word_count IS NULL LIMIT 128",
+            "day_idx_articles_word_count",
+        ),
+        (
+            "EXPLAIN QUERY PLAN SELECT id FROM article_bodies WHERE cloud_words IS NULL LIMIT 128",
+            "article_bodies_cloud_words_missing",
+        ),
+    ] {
+        let mut plan = String::new();
+        db.container
+            .try_with_connection(|conn| {
+                conn.query(sql, &[], &mut |row| {
+                    if let Ok(detail) = row.get(3).as_text() {
+                        plan.push_str(detail);
+                        plan.push('\n');
+                    }
+                })
+            })
+            .unwrap();
+        assert!(plan.contains(index), "{index} not used:\n{plan}");
+        assert!(
+            plan.lines().all(|step| step.contains("USING")),
+            "a table scan:\n{plan}"
+        );
+    }
+}
+
 #[test]
 fn folders_rename_reorder_and_sort() {
     let db = Db::open_in_memory().unwrap();

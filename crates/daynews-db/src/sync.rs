@@ -79,30 +79,19 @@ impl Db {
         if !active.connected().peek() {
             return Err(DbError::driver("sync account disconnected"));
         }
-        macro_rules! clear {
-            ($model:ty) => {
-                for row in self.container.query::<$model>().live().try_collect()? {
-                    self.container.delete::<$model>(row.id)?;
-                }
-            };
-        }
-        clear!(Intent);
-        clear!(EntryLink);
-        clear!(SubscriptionLink);
-        clear!(ArticleBody);
-        clear!(Article);
-        clear!(Feed);
-        clear!(Folder);
-        clear!(Tag);
-        for account in self.container.query::<Account>().live().try_collect()? {
-            let record = self
-                .container
-                .try_get::<Account>(account.id)?
-                .ok_or_else(|| DbError::driver("sync account missing"))?;
+        self.container.clear::<Intent>()?;
+        self.container.clear::<EntryLink>()?;
+        self.container.clear::<SubscriptionLink>()?;
+        self.container.clear::<ArticleBody>()?;
+        self.container.clear::<Article>()?;
+        self.container.clear::<Feed>()?;
+        self.container.clear::<Folder>()?;
+        self.container.clear::<Tag>()?;
+        self.container.query::<Account>().update(|record| {
             record.last_sync().write(None);
             record.checkpoint().write(None);
             record.importing().write(false);
-        }
+        })?;
         Ok(())
     }
 
@@ -117,15 +106,13 @@ impl Db {
     }
 
     pub fn sync_accounts(&self) -> Result<Vec<Account>, DbError> {
-        self.container.query::<Account>().live().try_collect()
+        self.container.query::<Account>().try_collect()
     }
     pub fn sync_connect(&self, provider: &str, username: &str) -> Result<u64, DbError> {
         let id = account_id(provider, username);
-        for old in self.container.query::<Account>().live().try_collect()? {
-            if let Some(a) = self.container.get::<Account>(old.id) {
-                a.connected().write(old.id == id);
-            }
-        }
+        self.container.query::<Account>().update(|a| {
+            a.connected().write_if_changed(a.key() == id);
+        })?;
         if let Some(a) = self.container.get::<Account>(id) {
             a.connected().write(true);
         } else {
@@ -149,7 +136,6 @@ impl Db {
             .query::<Intent>()
             .filter(Intent::account().eq(account) & Intent::blocked().eq(false))
             .sort(Intent::revision().asc())
-            .live()
             .try_collect()?
             .into_iter()
             .map(|r| {
@@ -165,9 +151,8 @@ impl Db {
         self.container
             .query::<Intent>()
             .filter(Intent::account().eq(account))
-            .live()
-            .ids()
-            .len()
+            .count()
+            .unwrap_or(0)
     }
     fn sync_queue(&self, account: u64, key: &str, mutation: Mutation) -> Result<(), DbError> {
         day_model::with_author("sync-journal", || {
@@ -194,7 +179,6 @@ impl Db {
             .container
             .query::<EntryLink>()
             .filter(EntryLink::article().eq(article))
-            .live()
             .try_collect()?;
         for link in links {
             let owner = self
@@ -222,7 +206,6 @@ impl Db {
             .container
             .query::<SubscriptionLink>()
             .filter(SubscriptionLink::local_feed().eq(feed) & SubscriptionLink::removed().eq(false))
-            .live()
             .try_collect()?
         {
             if self
@@ -251,7 +234,6 @@ impl Db {
             .container
             .query::<SubscriptionLink>()
             .filter(SubscriptionLink::local_feed().eq(feed) & SubscriptionLink::removed().eq(false))
-            .live()
             .try_collect()?
         {
             if self
@@ -303,7 +285,6 @@ impl Db {
             .container
             .query::<Account>()
             .filter(Account::connected().eq(true))
-            .live()
             .try_collect()?
             .first()
             .map(|a| a.id))
@@ -415,7 +396,6 @@ impl Db {
             .container
             .query::<SubscriptionLink>()
             .filter(SubscriptionLink::account().eq(account) & SubscriptionLink::removed().eq(false))
-            .live()
             .try_collect()?
         {
             if moving.contains(&link.remote_feed) {
@@ -447,7 +427,6 @@ impl Db {
                     .container
                     .query::<Feed>()
                     .filter(Feed::folder().is(folder))
-                    .live()
                     .try_collect()?
                     .into_iter()
                     .filter(|f| f.id != link.local_feed)
@@ -456,9 +435,7 @@ impl Db {
                         Some(max.map_or(p, |m| m.max(p)))
                     });
                 let position = last.map_or(0.0, |p| p + 1.0);
-                if feed.collection_position().peek() != position {
-                    feed.collection_position().write(position);
-                }
+                feed.collection_position().write_if_changed(position);
             }
         }
         Ok(())
@@ -478,7 +455,6 @@ impl Db {
                         SubscriptionLink::account().eq(account)
                             & SubscriptionLink::local_feed().eq(feed),
                     )
-                    .live()
                     .try_collect()?
                 {
                     for op in self.sync_pending(account)? {
@@ -499,7 +475,6 @@ impl Db {
             .container
             .query::<Account>()
             .filter(Account::connected().eq(true))
-            .live()
             .try_collect()?
             .first()
         {
@@ -521,7 +496,6 @@ impl Db {
             .container
             .query::<SubscriptionLink>()
             .filter(SubscriptionLink::local_feed().eq(feed) & SubscriptionLink::removed().eq(false))
-            .live()
             .try_collect()?;
         if links.is_empty() {
             if let Some(f) = self.container.try_get::<Feed>(feed)?
@@ -563,7 +537,6 @@ impl Db {
             .container
             .query::<SubscriptionLink>()
             .filter(SubscriptionLink::account().eq(account))
-            .live()
             .try_collect()?;
         let (rows, removed) = match changes {
             Changes::Unchanged => return Ok(()),
@@ -696,7 +669,6 @@ impl Db {
             .container
             .query::<SubscriptionLink>()
             .filter(SubscriptionLink::account().eq(account) & SubscriptionLink::removed().eq(false))
-            .live()
             .try_collect()?;
         let feeds: HashMap<_, _> = links
             .iter()
@@ -739,8 +711,8 @@ impl Db {
                             .query::<Article>()
                             .filter(Article::feed().is(feed) & Article::url().eq(Some(url.clone())))
                             .limit(2)
-                            .live()
-                            .ids()
+                            .try_ids()
+                            .unwrap_or_default()
                     })
                     .unwrap_or_default();
                 if matches.len() == 1 {
@@ -762,9 +734,7 @@ impl Db {
                 // values must not dirty models or wake the timeline on every sync.
                 macro_rules! update {
                     ($field:ident, $value:expr) => {
-                        if article.$field().peek() != $value {
-                            article.$field().write($value);
-                        }
+                        article.$field().write_if_changed($value);
                     };
                 }
                 update!(title, e.title);
@@ -815,20 +785,9 @@ impl Db {
                 confirmed_read: confirmed,
             };
             // Replayed history and incremental boundary pages must not dirty unchanged
-            // links, flush them to SQLite, or invalidate subscribed UI queries.
-            if self
-                .container
-                .try_get::<EntryLink>(identity)?
-                .is_none_or(|old| {
-                    old.account().peek() != link.account
-                        || old.remote().peek() != link.remote
-                        || old.remote_feed().peek() != link.remote_feed
-                        || old.article().peek() != link.article
-                        || old.confirmed_read().peek() != link.confirmed_read
-                })
-            {
-                self.container.insert(link);
-            }
+            // links, flush them to SQLite, or invalidate subscribed UI queries: a put of an
+            // unchanged link writes and announces nothing.
+            self.container.put(link)?;
         }
         Ok(daynews_sync::engine::Imported { all_known, added })
     }
@@ -845,13 +804,11 @@ impl Db {
             .container
             .query::<EntryLink>()
             .filter(EntryLink::account().eq(account))
-            .live()
             .try_collect()?;
         let active: HashSet<_> = self
             .container
             .query::<SubscriptionLink>()
             .filter(SubscriptionLink::account().eq(account) & SubscriptionLink::removed().eq(false))
-            .live()
             .try_collect()?
             .into_iter()
             .map(|l| l.remote_feed)
@@ -881,10 +838,8 @@ impl Db {
                 link.confirmed_read().write(read);
             }
             let current = pending.get(&l.remote).copied().unwrap_or(read);
-            if let Some(article) = self.container.try_get::<Article>(l.article)?
-                && article.is_read().peek() != current
-            {
-                article.is_read().write(current);
+            if let Some(article) = self.container.try_get::<Article>(l.article)? {
+                article.is_read().write_if_changed(current);
             }
         }
         Ok(())
@@ -894,7 +849,6 @@ impl Db {
             .container
             .query::<Intent>()
             .filter(Intent::account().eq(account) & Intent::revision().eq(revision))
-            .live()
             .try_ids()?;
         for id in ids {
             self.container.delete::<Intent>(id.handle())?;
@@ -971,7 +925,7 @@ impl Db {
     /// Undo touches user-visible rows, never rewinds network acknowledgement/checkpoints.
     /// Reconcile changed rows into fresh operations after a local undo/redo transaction.
     pub fn sync_after_undo(&self) -> Result<(), DbError> {
-        for l in self.container.query::<EntryLink>().live().try_collect()? {
+        for l in self.container.query::<EntryLink>().try_collect()? {
             if let Some(a) = self.container.get::<Article>(l.article) {
                 let read = a.is_read().peek();
                 let pending =
@@ -986,12 +940,7 @@ impl Db {
                 }
             }
         }
-        for l in self
-            .container
-            .query::<SubscriptionLink>()
-            .live()
-            .try_collect()?
-        {
+        for l in self.container.query::<SubscriptionLink>().try_collect()? {
             let Some(f) = self.container.try_get::<Feed>(l.local_feed)? else {
                 continue;
             };

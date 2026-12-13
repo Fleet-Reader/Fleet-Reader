@@ -86,7 +86,6 @@ pub(super) async fn active_feeds(worker: &DatabaseWorker) -> Result<Vec<(u64, St
                 )
                 .sort(daynews_db::Feed::position().asc())
                 .sort(daynews_db::Feed::title().asc())
-                .live()
                 .try_collect()?
                 .into_iter()
                 .map(|f| (f.id, f.feed_url))

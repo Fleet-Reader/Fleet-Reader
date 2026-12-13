@@ -698,9 +698,9 @@ pub fn open_next_unread() -> bool {
                     & !day_persistence::Pred::IdIn(current.into_iter().collect()),
             )
             .sort(Article::published_at().desc())
-            .limit(1)
-            .live()
-            .first()
+            .try_first_id()
+            .ok()
+            .flatten()
             .map(|i| i.handle())
     })
     .flatten();

@@ -424,7 +424,6 @@ fn personal_three_client_live_shakeout() {
                         .container
                         .query::<daynews_db::Article>()
                         .limit(100)
-                        .live()
                         .try_ids()?;
                     for id in ids {
                         db.set_starred(id.handle(), (round + i) % 3 == 0);
@@ -546,7 +545,6 @@ fn bulk_journal_failure_rolls_back_models_and_every_chunk() {
                 assert_eq!(
                     c.query::<daynews_db::Article>()
                         .filter(daynews_db::Article::is_read().eq(true))
-                        .live()
                         .try_ids()?
                         .len(),
                     0
@@ -745,7 +743,6 @@ fn history_limit_rolls_back_entire_bulk_edit_at_the_boundary() {
                 assert_eq!(
                     c.query::<daynews_db::Article>()
                         .filter(daynews_db::Article::is_read().eq(true))
-                        .live()
                         .try_ids()?
                         .len(),
                     0
@@ -890,7 +887,6 @@ fn personal_lifecycle_stress() {
                     .read(|db| {
                         db.query::<daynews_db::Article>()
                             .limit(2000)
-                            .live()
                             .try_ids()
                             .map(|ids| ids.into_iter().map(|i| i.handle()).collect::<Vec<_>>())
                     })
@@ -1664,14 +1660,14 @@ fn old_reader_holds_collections_and_upgrade_releases_them_after_compaction() {
         assert_eq!(snap.required_revision, 2);
         assert_eq!(
             old.worker()
-                .read(|c| Ok(c.query::<daynews_db::Folder>().live().try_collect()?.len()))
+                .read(|c| Ok(c.query::<daynews_db::Folder>().try_collect()?.len()))
                 .await
                 .unwrap(),
             0
         );
         assert_eq!(
             old.worker()
-                .read(|c| Ok(c.query::<daynews_db::Feed>().live().try_collect()?.len()))
+                .read(|c| Ok(c.query::<daynews_db::Feed>().try_collect()?.len()))
                 .await
                 .unwrap(),
             1

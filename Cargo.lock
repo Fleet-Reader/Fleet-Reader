@@ -837,9 +837,9 @@ dependencies = [
 
 [[package]]
 name = "day-persistence"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5cc45852653ece94f2795fa52cc46fe1fe4ecf817757e121e7d6ace6a0bdc3c5"
+checksum = "5128ed4a94cf649f6e155e10b182d4769d29fc3d17b2213eea1a1f1776a048ff"
 dependencies = [
  "day-async",
  "day-macros",
@@ -857,9 +857,9 @@ dependencies = [
 
 [[package]]
 name = "day-persistence-macros"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29355bd7ab0fa4f1774123de45f78445dd896d31a1f969275296d757ab11920a"
+checksum = "edff53ba8f73d39932cbe66edbd192e199103cd7ebe2a7f3563efcc22f04f53f"
 
 [[package]]
 name = "day-piece-appfair"
@@ -1149,9 +1149,9 @@ dependencies = [
 
 [[package]]
 name = "day-sqlite-worker"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "243e6e1f065d517e51674697a71294233520f6da65e5ce4a72ca1bce20b672da"
+checksum = "4ab36886ae6d87a73c4d145199e1d2b0b6775e2f4ae7369e96047202901d1592"
 dependencies = [
  "cc",
  "log",
@@ -1390,7 +1390,7 @@ dependencies = [
 
 [[package]]
 name = "daynews-core"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "day-async",
  "day-core",
@@ -1420,7 +1420,7 @@ dependencies = [
 
 [[package]]
 name = "daynews-credentials"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "core-foundation 0.10.1",
  "day-bridge",
@@ -1433,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "daynews-db"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "day-model",
  "day-persistence",
@@ -1454,7 +1454,7 @@ dependencies = [
 
 [[package]]
 name = "daynews-feed"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "day-async",
  "day-part-http",
@@ -1469,14 +1469,14 @@ dependencies = [
 
 [[package]]
 name = "daynews-opml"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "quick-xml 0.37.5",
 ]
 
 [[package]]
 name = "daynews-sync"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "chrono",
  "day-part-http",
@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "daynews-time"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "day-toolkit-dom",
  "libc",
@@ -1508,9 +1508,9 @@ dependencies = [
 
 [[package]]
 name = "dbus-secret-service"
-version = "4.2.0"
+version = "4.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f09471353f53b2f583ca422638cfe48a375050cdcb9e46a442b04123e74163f5"
+checksum = "e4aff40ab21359b4fa3653707973f8c934e8a504233097ba733b08e878ed1de9"
 dependencies = [
  "aes",
  "block-padding",
@@ -1645,7 +1645,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1754,7 +1754,7 @@ dependencies = [
 
 [[package]]
 name = "fleet-reader"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "day-app",
  "day-async",
@@ -2075,7 +2075,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4178,9 +4178,9 @@ dependencies = [
 
 [[package]]
 name = "psl"
-version = "2.1.276"
+version = "2.1.278"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ba9e896b2b7fc423fa1a62cd6445ff72757bb8aae68aaa27f5ae93624a175a1"
+checksum = "a389ccc4db30e33615745df51ee7462554c95526b733c449030cb429db8e44df"
 dependencies = [
  "psl-types",
 ]
@@ -4438,7 +4438,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4494,7 +4494,7 @@ dependencies = [
  "security-framework 3.7.0",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4805,7 +4805,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4996,7 +4996,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5283,7 +5283,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5604,7 +5604,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

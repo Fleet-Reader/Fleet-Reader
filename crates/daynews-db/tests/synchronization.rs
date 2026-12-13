@@ -49,7 +49,6 @@ impl Replica {
         self.db
             .container
             .query::<EntryLink>()
-            .live()
             .try_collect()
             .expect("query the entry links")
             .into_iter()
@@ -336,7 +335,6 @@ fn removal_does_not_resurrect_from_an_offline_replica() {
     let feed =
         a.db.container
             .query::<daynews_db::Feed>()
-            .live()
             .try_collect()
             .unwrap()[0]
             .id;
@@ -499,7 +497,7 @@ fn failed_worker_transaction_rolls_back_article_and_outbox_together() {
             }],
             &ReadChanges::UnreadSnapshot(vec!["entry".into()]),
         )?;
-        Ok(c.query::<EntryLink>().live().try_collect()?[0].article)
+        Ok(c.query::<EntryLink>().try_collect()?[0].article)
     }))
     .unwrap();
     let failed: std::result::Result<(), _> = wait(w.write(move |c| {

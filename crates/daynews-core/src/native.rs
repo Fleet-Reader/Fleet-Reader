@@ -311,7 +311,6 @@ fn wire_scene(sc: NewsScene) {
                             .query::<daynews_db::Feed>()
                             .sort(daynews_db::Feed::position().asc())
                             .sort(daynews_db::Feed::title().asc())
-                            .live()
                             .try_collect()?;
                         let order: HashMap<_, _> =
                             feeds.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
@@ -520,7 +519,6 @@ fn sidebar_snapshot(db: &ModelContainer) -> Result<SidebarSnapshot, DbError> {
         .filter(Feed::unsubscribed().eq(false))
         .sort(Feed::position().asc())
         .sort(Feed::title().asc())
-        .live()
         .try_collect()?
         .into_iter()
         .map(|f| {
@@ -545,7 +543,6 @@ fn sidebar_snapshot(db: &ModelContainer) -> Result<SidebarSnapshot, DbError> {
         .query::<Folder>()
         .sort(Folder::position().asc())
         .sort(Folder::name().asc())
-        .live()
         .try_collect()?
         .into_iter()
         .map(|f| FolderRow {
@@ -558,7 +555,6 @@ fn sidebar_snapshot(db: &ModelContainer) -> Result<SidebarSnapshot, DbError> {
     let tags = db
         .query::<Tag>()
         .sort(Tag::name().asc())
-        .live()
         .try_collect()?
         .into_iter()
         .map(|t| {
@@ -599,7 +595,6 @@ fn timeline_snapshot(
         .filter(fetch.pred)
         .sort(Article::published_at().desc())
         .limit(TIMELINE_LIMIT)
-        .live()
         .try_collect()?;
     let mut feeds = HashMap::new();
     let mut result = Vec::with_capacity(rows.len());
@@ -757,15 +752,14 @@ pub fn open_next_unread() -> bool {
     let scope = sc.scope.get_untracked();
     let search = sc.search.get_untracked();
     let request = worker.read(move |db| {
-        let q = db
+        Ok(db
             .query::<Article>()
             .filter(
                 daynews_db::scope_pred(Scope::Unread) & !Pred::IdIn(current.into_iter().collect()),
             )
             .sort(Article::published_at().desc())
-            .limit(1)
-            .live();
-        Ok(q.try_collect()?.first().map(|a| a.id))
+            .try_first_id()?
+            .map(|id| id.handle()))
     });
     // Capture the originating scene. An asynchronous completion must never target whatever
     // other window happens to become focused while the query runs.

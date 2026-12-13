@@ -21,9 +21,9 @@ pub mod sync;
 #[cfg(all(feature = "experimental-webdav", not(target_arch = "wasm32")))]
 pub mod webdav;
 
-use day_model::{ModelId, Op};
 use day_persistence::{
-    CountQuery, DbError, Fetch, Many, Model, ModelContainer, One, Pred, Query, Sqlite, schema,
+    CountQuery, DbError, Fetch, Many, Model, ModelContainer, One, Pred, Query, Sqlite,
+    WriteIfChanged, schema,
 };
 use day_reactive::Binding;
 
@@ -468,10 +468,6 @@ pub struct Db {
     pub container: ModelContainer,
 }
 
-/// Bound the rows materialized at once by a bulk write, so marking thousands read cannot
-/// balloon the cache: each chunk faults, writes, and flushes before the next.
-const BULK_CHUNK: usize = 2_000;
-
 /// Explicit SQL diagnostics work in release and debug builds, independently of DAY_LOG.
 /// Otherwise retain the normal debug-only trace logging, with no formatting cost when off.
 fn traced(driver: Sqlite) -> Sqlite {
@@ -669,9 +665,9 @@ impl Db {
         self.container
             .query::<Folder>()
             .filter(Folder::name().eq(name.to_string()))
-            .limit(1)
-            .live()
-            .first()
+            .try_first_id()
+            .ok()
+            .flatten()
             .map(|id| id.handle())
     }
 
@@ -712,7 +708,6 @@ impl Db {
             .query::<Folder>()
             .sort(Folder::position().asc())
             .sort(Folder::name().asc())
-            .live()
             .try_collect()?
             .into_iter()
             .map(|folder| folder.id)
@@ -723,10 +718,8 @@ impl Db {
         folders.remove(from);
         folders.insert(to.min(folders.len()), id);
         for (index, folder) in folders.into_iter().enumerate() {
-            if let Some(row) = self.container.get::<Folder>(folder)
-                && row.position().peek() != index as f64
-            {
-                row.position().write(index as f64);
+            if let Some(row) = self.container.get::<Folder>(folder) {
+                row.position().write_if_changed(index as f64);
             }
         }
         Ok(())
@@ -734,10 +727,8 @@ impl Db {
 
     /// Choose how the sidebar orders a folder's feeds.
     pub fn set_folder_sort(&self, id: u64, sort: FeedSort) {
-        if let Some(folder) = self.container.get::<Folder>(id)
-            && folder.sort().peek() != sort.key()
-        {
-            folder.sort().write(sort.key().to_string());
+        if let Some(folder) = self.container.get::<Folder>(id) {
+            folder.sort().write_if_changed(sort.key().to_string());
         }
     }
 
@@ -779,10 +770,8 @@ impl Db {
             .unwrap_or(order.len());
         order.insert(at, feed);
         for (index, id) in order.into_iter().enumerate() {
-            if let Some(row) = self.container.get::<Feed>(id)
-                && row.collection_position().peek() != index as f64
-            {
-                row.collection_position().write(index as f64);
+            if let Some(row) = self.container.get::<Feed>(id) {
+                row.collection_position().write_if_changed(index as f64);
             }
         }
         Ok(())
@@ -798,7 +787,6 @@ impl Db {
         Ok(query
             .sort(Feed::collection_position().asc())
             .sort(Feed::position().asc())
-            .live()
             .try_collect()?
             .into_iter()
             .filter(|feed| folder.is_some() || feed.folder.is_none())
@@ -810,10 +798,8 @@ impl Db {
     /// app places something of its own (the feeds in no folder).
     pub fn set_folder_positions(&self, positions: &[(u64, f64)]) {
         for (id, position) in positions {
-            if let Some(row) = self.container.get::<Folder>(*id)
-                && row.position().peek() != *position
-            {
-                row.position().write(*position);
+            if let Some(row) = self.container.get::<Folder>(*id) {
+                row.position().write_if_changed(*position);
             }
         }
     }
@@ -899,28 +885,13 @@ impl Db {
 
     /// One past the current largest `position`, so new rows land last.
     fn next_position<M: day_persistence::Model>(&self, col: day_persistence::Col<f64>) -> f64 {
-        let last = self
-            .container
-            .query::<M>()
-            .sort(col.desc())
-            .limit(1)
-            .live()
-            .first();
-        let Some(id) = last else { return 1.0 };
-        if self.container.get::<M>(id).is_none() {
+        let Ok(Some(last)) = self.container.query::<M>().sort(col.desc()).try_first() else {
             return 1.0;
-        }
-        // Read the position through the cache row the fault just landed.
-        let mut v = 0.0;
-        self.container.cache::<M>().with_untracked(|k| {
-            if let Some(m) = k.get(id.handle())
-                && let Some(p) = day_model::ApplyField::read_field(m, col.field)
-                && let Some(p) = p.downcast_ref::<f64>()
-            {
-                v = *p;
-            }
-        });
-        v + 1.0
+        };
+        day_model::ApplyField::read_field(&last, col.field)
+            .and_then(|p| p.downcast_ref::<f64>().copied())
+            .unwrap_or(0.0)
+            + 1.0
     }
 
     /// Record what a refresh learned about the channel itself.
@@ -939,26 +910,17 @@ impl Db {
         // named by hand (or by its URL) is not blanked by a feed with an empty <title>.
         if feed.custom_title().peek().is_none()
             && let Some(t) = title.filter(|t| !t.trim().is_empty())
-            && feed.title().peek() != t
         {
-            feed.title().write(t.to_string());
+            feed.title().write_if_changed(t.to_string());
         }
         let site_url = site_url.map(str::to_string);
-        if feed.site_url().peek() != site_url {
-            feed.site_url().write(site_url);
-        }
+        feed.site_url().write_if_changed(site_url);
         let description = description.map(str::to_string);
-        if feed.description().peek() != description {
-            feed.description().write(description);
-        }
+        feed.description().write_if_changed(description);
         let icon_url = icon_url.map(str::to_string);
-        if feed.icon_url().peek() != icon_url {
-            feed.icon_url().write(icon_url);
-        }
+        feed.icon_url().write_if_changed(icon_url);
         let checked = Some(now());
-        if feed.last_fetched_at().peek() != checked {
-            feed.last_fetched_at().write(checked);
-        }
+        feed.last_fetched_at().write_if_changed(checked);
         if feed.last_error().peek().is_some() {
             feed.last_error().write(None);
         }
@@ -976,13 +938,9 @@ impl Db {
                     .max(feed.retry_after().peek().unwrap_or(0)),
             ));
             let error = Some(message.to_string());
-            if feed.last_error().peek() != error {
-                feed.last_error().write(error);
-            }
+            feed.last_error().write_if_changed(error);
             let checked = Some(now());
-            if feed.last_fetched_at().peek() != checked {
-                feed.last_fetched_at().write(checked);
-            }
+            feed.last_fetched_at().write_if_changed(checked);
         }
     }
 
@@ -990,26 +948,16 @@ impl Db {
     pub fn feed_checked(&self, id: u64, etag: Option<String>, last_modified: Option<String>) {
         self.set_feed_retry_after(id, None);
         if let Some(feed) = self.container.get::<Feed>(id) {
-            if feed.poll_failures().peek() != 0 {
-                feed.poll_failures().write(0);
-            }
+            feed.poll_failures().write_if_changed(0);
             let next = now().saturating_add(polling::interval(
                 feed.publication_history().peek().as_deref(),
                 now(),
             ));
-            if feed.next_poll_at().peek() != Some(next) {
-                feed.next_poll_at().write(Some(next));
-            }
-            if feed.etag().peek() != etag {
-                feed.etag().write(etag);
-            }
-            if feed.last_modified().peek() != last_modified {
-                feed.last_modified().write(last_modified);
-            }
+            feed.next_poll_at().write_if_changed(Some(next));
+            feed.etag().write_if_changed(etag);
+            feed.last_modified().write_if_changed(last_modified);
             let checked = Some(now());
-            if feed.last_fetched_at().peek() != checked {
-                feed.last_fetched_at().write(checked);
-            }
+            feed.last_fetched_at().write_if_changed(checked);
             if feed.last_error().peek().is_some() {
                 feed.last_error().write(None);
             }
@@ -1034,18 +982,14 @@ impl Db {
     }
 
     pub fn set_feed_retry_after(&self, id: u64, until: Option<i64>) {
-        if let Some(feed) = self.container.get::<Feed>(id)
-            && feed.retry_after().peek() != until
-        {
-            feed.retry_after().write(until);
+        if let Some(feed) = self.container.get::<Feed>(id) {
+            feed.retry_after().write_if_changed(until);
         }
     }
 
     pub fn set_feed_body_hash(&self, id: u64, hash: Option<String>) {
-        if let Some(feed) = self.container.get::<Feed>(id)
-            && feed.body_hash().peek() != hash
-        {
-            feed.body_hash().write(hash);
+        if let Some(feed) = self.container.get::<Feed>(id) {
+            feed.body_hash().write_if_changed(hash);
         }
     }
 
@@ -1071,7 +1015,6 @@ impl Db {
             )
             .sort(Feed::position().asc())
             .sort(Feed::title().asc())
-            .live()
             .try_collect()?
             .into_iter()
             .filter(|feed| feed.retry_after.is_none_or(|until| until <= at))
@@ -1086,7 +1029,6 @@ impl Db {
             .query::<Feed>()
             .sort(Feed::position().asc())
             .sort(Feed::title().asc())
-            .live()
             .try_collect()?;
         let Some(from) = feeds.iter().position(|feed| feed.id == id) else {
             return Ok(());
@@ -1160,7 +1102,6 @@ impl Db {
             .container
             .query::<Article>()
             .filter(Pred::IdIn(ids.clone()))
-            .live()
             .try_ids()?
             .iter()
             .map(|i| i.handle())
@@ -1207,9 +1148,8 @@ impl Db {
 
     pub fn set_read(&self, article: u64, read: bool) -> Result<(), DbError> {
         if let Some(a) = self.container.try_get::<Article>(article)?
-            && a.is_read().peek() != read
+            && a.is_read().write_if_changed(read)
         {
-            a.is_read().write(read);
             self.sync_queue_read(article, read)?;
         }
         Ok(())
@@ -1222,7 +1162,6 @@ impl Db {
             .container
             .query::<Article>()
             .filter(Article::published_at().lt(cutoff) & Article::is_read().eq(false))
-            .live()
             .try_ids()?;
         for id in &ids {
             self.set_read(id.handle(), true)?;
@@ -1255,7 +1194,6 @@ impl Db {
             .container
             .query::<Article>()
             .filter(scope_pred(scope) & Article::is_read().eq(!read))
-            .live()
             .try_ids()?;
         for id in &ids {
             self.set_read(id.handle(), read)?;
@@ -1272,7 +1210,7 @@ impl Db {
             return 0;
         }
         let cutoff = now() - i64::from(days) * 86_400;
-        let doomed: Vec<ModelId<Article>> = self
+        let n = self
             .container
             .query::<Article>()
             .filter(
@@ -1281,19 +1219,9 @@ impl Db {
                     & Article::published_at().lt(cutoff)
                     & Article::tags().is_empty(),
             )
-            .live()
-            .ids();
-        let n = doomed.len();
-        let store = self.container.cache::<Article>();
-        for chunk in doomed.chunks(BULK_CHUNK) {
-            for id in chunk {
-                let h = id.handle();
-                store.restructure("prune", Op::Delete, h, |k| {
-                    k.remove(h);
-                });
-            }
-            let _ = self.container.save();
-        }
+            .delete()
+            .unwrap_or(0);
+        let _ = self.container.save();
         n
     }
 

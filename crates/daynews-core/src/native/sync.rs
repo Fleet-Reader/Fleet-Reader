@@ -229,7 +229,6 @@ pub fn sync_sign_in(username: String, password: String) {
                             daynews_db::Feed::sync_account().is_null()
                                 & daynews_db::Feed::unsubscribed().eq(false),
                         )
-                        .live()
                         .try_collect()?
                         .into_iter()
                         .filter(|f| {
@@ -299,7 +298,6 @@ pub fn sync_connect(upload_local: bool) {
                                 daynews_db::Feed::sync_account().is_null()
                                     & daynews_db::Feed::unsubscribed().eq(false),
                             )
-                            .live()
                             .try_collect()?
                         {
                             if feed.feed_url.starts_with("https://")

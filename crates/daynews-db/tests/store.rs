@@ -440,7 +440,6 @@ fn folders_rename_reorder_and_sort() {
         .container
         .query::<daynews_db::Folder>()
         .sort(daynews_db::Folder::position().asc())
-        .live()
         .try_collect()
         .unwrap()
         .into_iter()
@@ -476,7 +475,6 @@ fn feeds_join_folders_in_manual_order() {
             .query::<daynews_db::Feed>()
             .filter(daynews_db::Feed::folder().is(tech))
             .sort(daynews_db::Feed::collection_position().asc())
-            .live()
             .try_collect()
             .unwrap()
             .into_iter()

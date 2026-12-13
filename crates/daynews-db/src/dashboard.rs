@@ -575,7 +575,6 @@ impl Db {
             .filter(Feed::unsubscribed().eq(false))
             .sort(Feed::position().asc())
             .sort(Feed::title().asc())
-            .live()
             .try_collect()?;
         for feed in feeds {
             let relevant = match scope {

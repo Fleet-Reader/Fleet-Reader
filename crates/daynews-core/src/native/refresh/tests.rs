@@ -356,7 +356,7 @@ fn responses_for_removed_or_changed_subscriptions_are_discarded() {
                     let feed = c.get::<Feed>(id).unwrap();
                     assert_eq!(feed.title().peek(), "Synthetic original");
                     assert!(feed.last_fetched_at().peek().is_none());
-                    assert!(c.query::<Article>().live().try_collect()?.is_empty());
+                    assert!(c.query::<Article>().try_collect()?.is_empty());
                     Ok(())
                 })
                 .await

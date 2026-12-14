@@ -23,7 +23,7 @@ pub mod webdav;
 
 use day_persistence::{
     CountQuery, DbError, Fetch, Many, Model, ModelContainer, One, Pred, Query, Sqlite,
-    WriteIfChanged, schema,
+    WriteIfChanged, count, count_where, schema,
 };
 use day_reactive::Binding;
 
@@ -556,19 +556,16 @@ impl Db {
     /// Migration: only missing metrics read bodies, in bounded batches on the database worker.
     fn backfill_word_counts(&self) -> Result<(), DbError> {
         loop {
-            let mut missing = Vec::new();
-            self.container.try_with_connection(|conn| conn.query(
-                "SELECT a.id, COALESCE(b.content_html, a.summary, '') FROM articles a LEFT JOIN article_bodies b ON b.id = a.id WHERE a.word_count IS NULL LIMIT 128", &[], &mut |row| {
-                    if let (Ok(id), Ok(text)) = (row.get(0).as_int(), row.get(1).as_text()) {
-                        missing.push((id as u64, dashboard::word_count(text)));
-                    }
-                }))?;
+            let missing = self.container.query_rows::<(u64, String)>(
+                "SELECT a.id, COALESCE(b.content_html, a.summary, '') FROM articles a LEFT JOIN article_bodies b ON b.id = a.id WHERE a.word_count IS NULL LIMIT 128", &[])?;
             if missing.is_empty() {
                 break;
             }
-            for (id, words) in missing {
+            for (id, text) in missing {
                 if let Some(article) = self.container.try_get::<Article>(id)? {
-                    article.word_count().write(Some(words));
+                    article
+                        .word_count()
+                        .write(Some(dashboard::word_count(&text)));
                 }
             }
             self.container.save()?;
@@ -578,18 +575,13 @@ impl Db {
 
     fn backfill_body_cloud_words(&self) -> Result<(), DbError> {
         loop {
-            let mut missing = Vec::new();
-            self.container.try_with_connection(|conn| {
-                conn.query(
-                    "SELECT id FROM article_bodies WHERE cloud_words IS NULL LIMIT 128",
-                    &[],
-                    &mut |row| {
-                        if let Ok(id) = row.get(0).as_int() {
-                            missing.push(id as u64);
-                        }
-                    },
-                )
-            })?;
+            let missing = self
+                .container
+                .query::<ArticleBody>()
+                .filter(ArticleBody::cloud_words().is_null())
+                .limit(128)
+                .select(ArticleBody::id())
+                .try_collect()?;
             if missing.is_empty() {
                 return Ok(());
             }
@@ -806,26 +798,27 @@ impl Db {
 
     /// Unread, total and newest-article figures for every feed with articles.
     pub fn feed_stats(&self) -> Result<std::collections::HashMap<u64, FeedStats>, DbError> {
-        let mut stats = std::collections::HashMap::new();
-        self.container.try_with_connection(|conn| {
-            conn.query(
-                "SELECT feed, SUM(is_read = 0), COUNT(*), MAX(published_at) FROM articles GROUP BY feed",
-                &[],
-                &mut |row| {
-                    if let Ok(id) = row.get(0).as_int() {
-                        stats.insert(
-                            id as u64,
-                            FeedStats {
-                                unread: row.get(1).as_int().unwrap_or(0),
-                                total: row.get(2).as_int().unwrap_or(0),
-                                newest: row.get(3).as_int().ok(),
-                            },
-                        );
-                    }
-                },
-            )
-        })?;
-        Ok(stats)
+        Ok(self
+            .container
+            .query::<Article>()
+            .select((
+                Article::feed(),
+                count_where(Article::is_read().eq(false)),
+                count(),
+                Article::published_at().max(),
+            ))
+            .group_by(Article::feed())
+            .try_collect()?
+            .into_iter()
+            .filter_map(|(feed, unread, total, newest)| {
+                let stats = FeedStats {
+                    unread: unread as i64,
+                    total: total as i64,
+                    newest,
+                };
+                Some((feed.id()?.handle(), stats))
+            })
+            .collect())
     }
 
     /// The subscribed feeds already holding articles at any of `links`, with how many of them
@@ -838,26 +831,17 @@ impl Db {
             .take(500)
             .map(|l| Value::Text(l.clone()))
             .collect();
-        let mut found = Vec::new();
         if links.is_empty() {
-            return Ok(found);
+            return Ok(Vec::new());
         }
         let marks = vec!["?"; links.len()].join(",");
-        self.container.try_with_connection(|conn| {
-            conn.query(
-                &format!(
-                    "SELECT a.feed, COUNT(DISTINCT a.url) FROM articles a JOIN feeds f ON f.id = a.feed \
-                     WHERE f.unsubscribed = 0 AND a.url IN ({marks}) GROUP BY a.feed ORDER BY 2 DESC"
-                ),
-                &links,
-                &mut |row| {
-                    if let (Ok(feed), Ok(count)) = (row.get(0).as_int(), row.get(1).as_int()) {
-                        found.push((feed as u64, count as usize));
-                    }
-                },
-            )
-        })?;
-        Ok(found)
+        self.container.query_rows(
+            &format!(
+                "SELECT a.feed, COUNT(DISTINCT a.url) FROM articles a JOIN feeds f ON f.id = a.feed \
+                 WHERE f.unsubscribed = 0 AND a.url IN ({marks}) GROUP BY a.feed ORDER BY 2 DESC"
+            ),
+            &links,
+        )
     }
 
     /// Create a tag (idempotent by name).
@@ -885,13 +869,10 @@ impl Db {
 
     /// One past the current largest `position`, so new rows land last.
     fn next_position<M: day_persistence::Model>(&self, col: day_persistence::Col<f64>) -> f64 {
-        let Ok(Some(last)) = self.container.query::<M>().sort(col.desc()).try_first() else {
-            return 1.0;
-        };
-        day_model::ApplyField::read_field(&last, col.field)
-            .and_then(|p| p.downcast_ref::<f64>().copied())
-            .unwrap_or(0.0)
-            + 1.0
+        match self.container.query::<M>().max(col) {
+            Ok(Some(last)) => last + 1.0,
+            _ => 1.0,
+        }
     }
 
     /// Record what a refresh learned about the channel itself.

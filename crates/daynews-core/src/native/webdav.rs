@@ -444,10 +444,8 @@ pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Res
     }
     if pending_only {
         let pending = replica.worker().read(|db| {
-            let mut pending = false;
-            db.try_with_connection(|c| c.query("SELECT EXISTS(SELECT 1 FROM _day_sync_transactions WHERE local=1 AND published=0)",&[],
-                &mut |row| pending = row.get(0).as_int().ok()==Some(1)))?;
-            Ok(pending)
+            let pending = db.query_row::<(bool,)>("SELECT EXISTS(SELECT 1 FROM _day_sync_transactions WHERE local=1 AND published=0)",&[])?;
+            Ok(pending.is_some_and(|(pending,)| pending))
         }).await?;
         if !pending {
             return Ok(false);

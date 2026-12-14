@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Claim a feed in a committed write before its request. Attempts survive expiry or process death.
-use super::{Db, DbError, FeedCache, Value};
+use super::{Article, Db, DbError, Feed, FeedCache, Value};
+use day_persistence::SqliteConnectionExt;
 
 pub struct FeedAttempt {
     pub id: u64,
@@ -12,32 +13,23 @@ pub struct FeedAttempt {
 impl Db {
     /// Index the unread subset; a large archive of read articles should consume no wake time.
     pub fn subscribed_unread(&self) -> Result<Vec<(u64, i64)>, DbError> {
-        let mut counts = Vec::new();
-        self.container.try_with_connection(|c| {
-            c.query(
-                "SELECT a.feed,COUNT(*) FROM articles a JOIN feeds f ON f.id=a.feed
-             WHERE a.is_read=0 AND f.unsubscribed=0 GROUP BY a.feed",
-                &[],
-                &mut |row| {
-                    counts.push((
-                        row.get(0).as_int().unwrap_or_default() as u64,
-                        row.get(1).as_int().unwrap_or_default(),
-                    ))
-                },
+        Ok(self
+            .container
+            .query::<Article>()
+            .filter(
+                Article::is_read().eq(false) & Article::feed().any(Feed::unsubscribed().eq(false)),
             )
-        })?;
-        Ok(counts)
+            .count_by(Article::feed())?
+            .into_iter()
+            .filter_map(|(feed, n)| Some((feed.id()?.handle(), n as i64)))
+            .collect())
     }
     pub fn next_background_run(&self) -> Result<i64, DbError> {
-        let mut run = 1;
-        self.container.try_with_connection(|conn| {
-            conn.query(
-                "SELECT COALESCE(MAX(run),0)+1 FROM background_feed_attempts",
-                &[],
-                &mut |row| run = row.get(0).as_int().unwrap_or(0),
-            )
-        })?;
-        Ok(run)
+        let next = self.container.query_row(
+            "SELECT COALESCE(MAX(run),0)+1 FROM background_feed_attempts",
+            &[],
+        )?;
+        Ok(next.map_or(1, |(run,)| run))
     }
 
     /// Rank once per wake. Favor feeds outside the most recent attempt groups first, then
@@ -48,25 +40,25 @@ impl Db {
         now: i64,
         fixed: Option<i64>,
     ) -> Result<Vec<u64>, DbError> {
-        let mut candidates = Vec::new();
         let query = format!(
             "SELECT f.id,COALESCE(a.run,0),f.publication_history,f.last_fetched_at
             {ELIGIBLE} ORDER BY f.position,f.id"
         );
-        self.container.try_with_connection(|conn| {
-            conn.query(&query, &parameters(run, now, fixed), &mut |row| {
-                let id = row.get(0).as_int().unwrap_or_default() as u64;
-                let group = row.get(1).as_int().unwrap_or_default();
-                let history = row.get(2);
-                let cadence = super::polling::expected_interval(history.as_text().ok(), now);
-                let elapsed = row
-                    .get(3)
-                    .as_int()
-                    .map_or(86400, |last| now.saturating_sub(last).max(0));
+        let rows = self
+            .container
+            .query_rows::<(u64, i64, Option<String>, Option<i64>)>(
+                &query,
+                &parameters(run, now, fixed),
+            )?;
+        let mut candidates: Vec<_> = rows
+            .into_iter()
+            .map(|(id, group, history, last)| {
+                let cadence = super::polling::expected_interval(history.as_deref(), now);
+                let elapsed = last.map_or(86400, |last| now.saturating_sub(last).max(0));
                 let likelihood = elapsed.saturating_mul(1000) / cadence;
-                candidates.push(((group, std::cmp::Reverse(likelihood)), id));
+                ((group, std::cmp::Reverse(likelihood)), id)
             })
-        })?;
+            .collect();
         candidates.sort_by_key(|&(rank, _)| rank);
         Ok(candidates.into_iter().map(|(_, id)| id).collect())
     }
@@ -80,16 +72,13 @@ impl Db {
         now: i64,
         fixed: Option<i64>,
     ) -> Result<Option<FeedAttempt>, DbError> {
-        let mut target = None;
+        let mut target: Option<(String, String)> = None;
         let query =
             format!("SELECT f.feed_url,COALESCE(f.custom_title,f.title) {ELIGIBLE} AND f.id=?4");
         self.container.try_with_connection(|conn| {
             let mut args = parameters(run, now, fixed).to_vec();
             args.push(Value::Int(id as i64));
-            conn.query(&query, &args, &mut |row| {
-                target = Some((row.get(0).as_text().unwrap_or_default().to_owned(),
-                               row.get(1).as_text().unwrap_or_default().to_owned()));
-            })?;
+            target = conn.query_one(&query, &args)?;
             if target.is_some() {
                 conn.execute("INSERT INTO background_feed_attempts(feed,run,attempted_at) VALUES(?,?,?)
                     ON CONFLICT(feed) DO UPDATE SET run=excluded.run,attempted_at=excluded.attempted_at",

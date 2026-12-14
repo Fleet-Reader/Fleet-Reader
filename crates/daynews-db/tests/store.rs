@@ -1066,3 +1066,35 @@ fn dashboard_word_migrations_fill_missing_article_and_body_metrics() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn feed_stats_and_link_matches_summarize_each_feed() {
+    let db = Db::open_in_memory().unwrap();
+    let (ua, ub) = ("https://a.example/f", "https://b.example/f");
+    let f1 = db.add_feed(ua, "A", None);
+    let f2 = db.add_feed(ub, "B", None);
+    db.upsert_articles(
+        f1,
+        ua,
+        &[item("1", "a1", "x", 10), item("2", "a2", "x", 30)],
+    );
+    db.upsert_articles(f1, ua, &[item("3", "a3", "x", 20)]);
+    db.upsert_articles(f2, ub, &[item("4", "b1", "x", 5)]);
+    db.set_read(article_id(ua, "1"), true).unwrap();
+    let stats = db.feed_stats().unwrap();
+    let figures = |id: u64| {
+        let s = &stats[&id];
+        (s.unread, s.total, s.newest)
+    };
+    assert_eq!(figures(f1), (2, 3, Some(30)));
+    assert_eq!(figures(f2), (1, 1, Some(5)));
+
+    let links = [
+        "https://e.example/1".to_string(),
+        "https://e.example/3".to_string(),
+        "https://e.example/4".to_string(),
+        String::new(),
+    ];
+    assert_eq!(db.feeds_with_links(&links).unwrap(), [(f1, 2), (f2, 1)]);
+    assert_eq!(db.feeds_with_links(&[]).unwrap(), []);
+}

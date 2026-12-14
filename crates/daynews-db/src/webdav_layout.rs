@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Revision-two collection registers. Projection is independent of delivery order.
-use super::{State, err, rows, text};
-use day_persistence::{DbError, SqliteConnection, Value};
+use super::{State, any, err, text};
+use day_persistence::{DbError, SqliteConnection, SqliteConnectionExt, Value};
 use day_sync::{Change, Replica};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,27 +50,17 @@ pub(super) fn validate(s: &State) -> bool {
         _ => false,
     }
 }
-fn state(r: &[Value]) -> Result<State, DbError> {
-    Ok(State {
-        kind: r[0].as_text()?.into(),
-        feed: r[1].as_text()?.into(),
-        guid: String::new(),
-        value: r[2].as_int()? != 0,
-        label: r[3].as_text()?.into(),
-    })
-}
 pub(super) fn retain(c: &mut dyn SqliteConnection, s: &State) -> Result<(), DbError> {
     c.execute("INSERT INTO _news_dav_layout_values(kind,feed,value,label) VALUES(?,?,?,?) ON CONFLICT(kind,feed) DO UPDATE SET value=excluded.value,label=excluded.label", &[text(&s.kind),text(&s.feed),Value::Int(s.value as i64),text(&s.label)])?;
     Ok(())
 }
 pub(super) fn capture(c: &mut dyn SqliteConnection) -> Result<Vec<Change>, DbError> {
     let mut changes = vec![];
-    for r in rows(
-        c,
-        "SELECT kind,feed,value,label FROM _news_dav_layout_pending p WHERE NOT EXISTS(SELECT 1 FROM feeds f WHERE f.feed_url=p.feed AND f.sync_account IS NOT NULL) ORDER BY kind,feed",
+    // Layout registers carry no guid.
+    for mut s in c.query_as::<State>(
+        "SELECT kind,feed,'',value,label FROM _news_dav_layout_pending p WHERE NOT EXISTS(SELECT 1 FROM feeds f WHERE f.feed_url=p.feed AND f.sync_account IS NOT NULL) ORDER BY kind,feed",
         &[],
     )? {
-        let mut s = state(&r)?;
         if matches!(
             s.kind.as_str(),
             "collection_order" | "feed_order" | "priority"
@@ -90,10 +80,10 @@ pub(super) async fn seed(replica: &Replica) -> Result<(), day_sync::Error> {
         .worker()
         .write(|db| {
             db.try_with_connection(|c| {
-                if !rows(c, "SELECT id FROM _news_dav_layout_seeded", &[])?.is_empty() {
+                if any(c, "SELECT id FROM _news_dav_layout_seeded", &[])? {
                     return Ok(());
                 }
-                if rows(c, "SELECT feed FROM _news_dav_layout_values LIMIT 1", &[])?.is_empty() {
+                if !any(c, "SELECT feed FROM _news_dav_layout_values LIMIT 1", &[])? {
                     c.execute_batch(include_str!("webdav_layout_seed.sql"))?;
                 }
                 c.execute("INSERT INTO _news_dav_layout_seeded VALUES(1)", &[])?;
@@ -113,25 +103,23 @@ pub(super) fn project(c: &mut dyn SqliteConnection, s: &State) -> Result<(), DbE
 }
 
 fn project_collections(c: &mut dyn SqliteConnection) -> Result<(), DbError> {
-    let records = rows(
-        c,
-        "SELECT kind,feed,value,label FROM _news_dav_layout_values WHERE kind IN ('collection','collection_order','collection_sort') ORDER BY feed,kind",
+    let records = c.query_as::<State>(
+        "SELECT kind,feed,'',value,label FROM _news_dav_layout_values WHERE kind IN ('collection','collection_order','collection_sort') ORDER BY feed,kind",
         &[],
     )?;
     let mut attrs = BTreeMap::new();
     let mut collections = BTreeMap::new();
-    for r in records {
-        let s = state(&r)?;
+    for s in records {
         if s.kind == "collection" {
             collections.insert(collection_id(&s.feed).ok_or_else(err)?, s.clone());
         }
         attrs.insert((s.feed, s.kind), s.label);
     }
-    let existing = rows(c, "SELECT id,name FROM folders ORDER BY id", &[])?;
+    let existing = c.query_as::<(i64, String)>("SELECT id,name FROM folders ORDER BY id", &[])?;
     let mut used: BTreeSet<String> = existing
         .iter()
-        .filter(|r| !collections.contains_key(&r[0].as_int().unwrap_or(0)))
-        .map(|r| r[1].as_text().unwrap_or_default().to_string())
+        .filter(|(id, _)| !collections.contains_key(id))
+        .map(|(_, name)| name.clone())
         .collect();
     // Reserve all canonical names before assigning stable disambiguators to conflicting
     // renames. No replica's arrival order decides who gets a name.
@@ -156,14 +144,12 @@ fn project_collections(c: &mut dyn SqliteConnection) -> Result<(), DbError> {
     // Temporary labels exist only inside this transaction and never reach the UI.
     let mut occupied: BTreeSet<_> = existing
         .iter()
-        .map(|r| r[1].as_text().unwrap_or_default().to_owned())
+        .map(|(_, name)| name.clone())
         .chain(names.values().cloned())
         .collect();
-    for r in &existing {
-        let id = r[0].as_int()?;
-        if collections.contains_key(&id)
-            && names.get(&id).map(String::as_str) != Some(r[1].as_text()?)
-        {
+    for (id, name) in &existing {
+        let id = *id;
+        if collections.contains_key(&id) && names.get(&id) != Some(name) {
             let mut temp = format!("\u{1f}day-sync:{id}");
             while occupied.contains(&temp) {
                 temp.push(':');
@@ -195,26 +181,23 @@ fn project_collections(c: &mut dyn SqliteConnection) -> Result<(), DbError> {
             .unwrap_or_default();
         c.execute("INSERT INTO folders(id,name,position,sort) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,position=excluded.position,sort=excluded.sort WHERE name IS NOT excluded.name OR position IS NOT excluded.position OR sort IS NOT excluded.sort",&[Value::Int(id),text(&names[&id]),Value::Real(order),text(sort)])?;
     }
-    for r in rows(
-        c,
+    for (feed,) in c.query_as::<(String,)>(
         "SELECT feed FROM _news_dav_layout_values WHERE kind='membership' ORDER BY feed",
         &[],
     )? {
-        project_feed(c, r[0].as_text()?)?;
+        project_feed(c, &feed)?;
     }
     Ok(())
 }
 
 pub(super) fn project_feed(c: &mut dyn SqliteConnection, feed: &str) -> Result<(), DbError> {
-    for r in rows(
-        c,
-        "SELECT kind,feed,value,label FROM _news_dav_layout_values WHERE feed=? AND kind IN ('membership','feed_order','priority') ORDER BY kind",
+    for s in c.query_as::<State>(
+        "SELECT kind,feed,'',value,label FROM _news_dav_layout_values WHERE feed=? AND kind IN ('membership','feed_order','priority') ORDER BY kind",
         &[text(feed)],
     )? {
-        let s = state(&r)?;
         if s.kind == "membership" {
             let target = if let Some(id) = collection_id(&s.label) {
-                if rows(c, "SELECT id FROM folders WHERE id=?", &[Value::Int(id)])?.is_empty() {
+                if !any(c, "SELECT id FROM folders WHERE id=?", &[Value::Int(id)])? {
                     Value::Null
                 } else {
                     Value::Int(id)

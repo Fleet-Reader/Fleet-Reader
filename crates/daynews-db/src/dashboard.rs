@@ -302,15 +302,11 @@ pub struct DashboardCache {
 impl Db {
     fn dashboard_article_ids(&self, scope: Scope, now: i64) -> Result<Vec<i64>, DbError> {
         let (predicate, parameters) = scope_predicate(scope, now);
-        let mut ids = Vec::new();
-        self.container.try_with_connection(|conn| {
-            conn.query(
-                &format!("SELECT a.id {SUBSCRIBED_ARTICLES} AND ({predicate}) ORDER BY a.id"),
-                &parameters,
-                &mut |row| ids.push(row.get(0).as_int().expect("article rowid")),
-            )
-        })?;
-        Ok(ids)
+        let ids = self.container.query_rows::<(i64,)>(
+            &format!("SELECT a.id {SUBSCRIBED_ARTICLES} AND ({predicate}) ORDER BY a.id"),
+            &parameters,
+        )?;
+        Ok(ids.into_iter().map(|(id,)| id).collect())
     }
 
     /// The highest-scoring words in the selected articles. Both FTS vocabularies fold case
@@ -345,11 +341,9 @@ impl Db {
         // gets full weight (three shares) and its other articles get two shares each.
         // Build membership once and probe it by document ID while scanning each vocabulary.
         // Starting at each article would rescan the vocabulary for every document.
-        let mut terms: Vec<(String, u64)> = Vec::new();
-        self.container.try_with_connection(|conn| {
-            conn.query(
-                &format!(
-                    "WITH scoped AS MATERIALIZED (
+        let mut terms: Vec<(String, u64)> = self.container.query_rows(
+            &format!(
+                "WITH scoped AS MATERIALIZED (
                         SELECT a.id, a.feed FROM articles a WHERE {predicate}
                      ), hits AS (
                         SELECT v.term, v.doc, v.col FROM articles_fts_terms v
@@ -375,15 +369,9 @@ impl Db {
                      SELECT term, sum(score) AS weight FROM per_feed JOIN sizes USING (feed)
                      WHERE in_title OR size < {BOILERPLATE_FEED} OR articles * 2 <= size
                      GROUP BY term ORDER BY weight DESC, term LIMIT 2000"
-                ),
-                std::slice::from_ref(&selection),
-                &mut |row| {
-                    if let Ok(term) = row.get(0).as_text() {
-                        terms.push((term.to_owned(), row.get(1).as_int().unwrap_or(0) as u64));
-                    }
-                },
-            )
-        })?;
+            ),
+            std::slice::from_ref(&selection),
+        )?;
         let languages = cloud_languages(&terms[..terms.len().min(400)], fallback);
         terms.retain(|(term, _)| {
             cloud_term(term) && !languages.iter().any(|list| list.contains(term))
@@ -503,15 +491,9 @@ impl Db {
              OR EXISTS (SELECT 1 FROM article_bodies_fts(c.phrase) hit
                   WHERE EXISTS (SELECT 1 FROM matching m WHERE m.id=hit.rowid)))",
         );
-        self.container.try_with_connection(|conn| {
-            conn.query(&sql, &args, &mut |row| {
-                if let Ok(index) = row.get(0).as_int() {
-                    result
-                        .available
-                        .insert(candidates[index as usize].word.clone());
-                }
-            })
-        })?;
+        for (index,) in self.container.query_rows::<(usize,)>(&sql, &args)? {
+            result.available.insert(candidates[index].word.clone());
+        }
         Ok(result)
     }
 

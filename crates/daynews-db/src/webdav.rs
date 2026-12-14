@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Experimental DAV feed-state profile. Durable choices are independent of article caches.
-use day_persistence::{DbError, Refresh, RowChange, SqliteConnection, Value};
+use day_persistence::{
+    DbError, FromRow, Refresh, RowChange, SqliteConnection, SqliteConnectionExt, Value,
+};
 pub use day_sync;
 use day_sync::{Application, BookmarkValue, Change, Identity, Probe, Replica};
 pub use day_sync_webdav;
@@ -10,7 +12,8 @@ use std::{path::Path, sync::Arc};
 #[path = "webdav_layout.rs"]
 mod layout;
 pub const PROFILE: &str = "day-news:feed-state:1";
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Read from SQL as `kind,feed,guid,value,label`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, FromRow)]
 #[serde(deny_unknown_fields)]
 pub struct State {
     pub kind: String,
@@ -25,12 +28,9 @@ fn err() -> DbError {
 fn text(s: impl Into<String>) -> Value {
     Value::Text(s.into())
 }
-fn rows(c: &mut dyn SqliteConnection, sql: &str, p: &[Value]) -> Result<Vec<Vec<Value>>, DbError> {
-    let mut out = vec![];
-    c.query(sql, p, &mut |r| {
-        out.push((0..r.len()).map(|i| r.get(i)).collect())
-    })?;
-    Ok(out)
+/// Whether `sql` returns any row.
+fn any(c: &mut dyn SqliteConnection, sql: &str, p: &[Value]) -> Result<bool, DbError> {
+    Ok(c.query_one::<Vec<Value>>(sql, p)?.is_some())
 }
 impl State {
     pub fn id(&self) -> String {
@@ -133,18 +133,10 @@ impl Application for NewsApplication {
         c.execute_batch("UPDATE articles SET is_read=COALESCE((SELECT v.value FROM _news_dav_values v JOIN feeds f ON f.feed_url=v.feed WHERE f.id=articles.feed AND f.sync_account IS NULL AND v.kind='read' AND v.guid=articles.guid),is_read),is_starred=COALESCE((SELECT v.value FROM _news_dav_values v JOIN feeds f ON f.feed_url=v.feed WHERE f.id=articles.feed AND f.sync_account IS NULL AND v.kind='star' AND v.guid=articles.guid),is_starred) WHERE id IN (SELECT id FROM _news_dav_arrivals); DELETE FROM _news_dav_arrivals;")?;
         c.execute("UPDATE _news_dav_guard SET projecting=0", &[])?;
         let mut changes = vec![];
-        for r in rows(
-            c,
+        for s in c.query_as::<State>(
             "SELECT kind,feed,guid,value,label FROM _news_dav_pending p WHERE NOT EXISTS(SELECT 1 FROM feeds f WHERE f.feed_url=p.feed AND f.sync_account IS NOT NULL) ORDER BY kind,feed,guid",
             &[],
         )? {
-            let s = State {
-                kind: r[0].as_text()?.into(),
-                feed: r[1].as_text()?.into(),
-                guid: r[2].as_text()?.into(),
-                value: r[3].as_int()? != 0,
-                label: r[4].as_text()?.into(),
-            };
             changes.push(s.change()?);
             retain(c, &s)?;
         }
@@ -167,17 +159,14 @@ impl Application for NewsApplication {
             return Ok(());
         }
         let fid = super::feed_id(&s.feed);
-        if let Some(r) = rows(
-            c,
+        if let Some((url, account)) = c.query_one::<(String, Option<String>)>(
             "SELECT feed_url,sync_account FROM feeds WHERE id=?",
             &[Value::Int(fid as i64)],
-        )?
-        .first()
-        {
-            if r[0].as_text()? != s.feed {
+        )? {
+            if url != s.feed {
                 return Err(err());
             }
-            if r[1] != Value::Null {
+            if account.is_some() {
                 c.execute("UPDATE _news_dav_guard SET projecting=0", &[])?;
                 return Ok(());
             }
@@ -243,18 +232,22 @@ pub async fn progress(replica: &Replica) -> Result<Progress, DbError> {
         .worker()
         .read(|db| {
             db.try_with_connection(|c| {
-                let frontier = rows(c, "SELECT actor,sequence FROM _day_sync_frontiers", &[])?
+                let frontier = c
+                    .query_as::<(String, u64)>(
+                        "SELECT actor,sequence FROM _day_sync_frontiers",
+                        &[],
+                    )?
                     .into_iter()
-                    .map(|row| Ok((row[0].as_text()?.to_owned(), row[1].as_int()? as u64)))
-                    .collect::<Result<_, DbError>>()?;
-                let counts = rows(
-                    c,
-                    "SELECT COUNT(*) FROM _day_sync_transactions WHERE local=1 AND published=0",
-                    &[],
-                )?;
+                    .collect();
+                let (pending_uploads,) = c
+                    .query_one::<(u64,)>(
+                        "SELECT COUNT(*) FROM _day_sync_transactions WHERE local=1 AND published=0",
+                        &[],
+                    )?
+                    .unwrap_or_default();
                 Ok(Progress {
                     frontier,
-                    pending_uploads: counts[0][0].as_int()? as u64,
+                    pending_uploads,
                 })
             })
         })
@@ -264,7 +257,7 @@ pub async fn progress(replica: &Replica) -> Result<Progress, DbError> {
 /// Seed only the creating device's existing local feeds and non-default user choices once.
 pub async fn seed(replica: &Replica) -> Result<(), day_sync::Error> {
     replica.worker().write(|db|db.try_with_connection(|c|{
- if !rows(c,"SELECT id FROM _news_dav_seeded",&[])?.is_empty(){return Ok(());}
+ if any(c,"SELECT id FROM _news_dav_seeded",&[])?{return Ok(());}
  c.execute_batch("INSERT INTO _news_dav_pending SELECT 'subscription',feed_url,'',1,title FROM feeds WHERE sync_account IS NULL AND NOT unsubscribed AND (feed_url LIKE 'https://%' OR feed_url LIKE 'http://%'); INSERT INTO _news_dav_pending SELECT 'read',f.feed_url,a.guid,1,'' FROM articles a JOIN feeds f ON f.id=a.feed WHERE f.sync_account IS NULL AND (f.feed_url LIKE 'https://%' OR f.feed_url LIKE 'http://%') AND a.is_read; INSERT INTO _news_dav_pending SELECT 'star',f.feed_url,a.guid,1,'' FROM articles a JOIN feeds f ON f.id=a.feed WHERE f.sync_account IS NULL AND (f.feed_url LIKE 'https://%' OR f.feed_url LIKE 'http://%') AND a.is_starred; INSERT INTO _news_dav_seeded VALUES(1);")?;Ok(())
 })).await?;
     Ok(())
@@ -274,12 +267,11 @@ pub async fn seed(replica: &Replica) -> Result<(), day_sync::Error> {
 /// the non-destructive path; the subsequent transactional write still reports the real error.
 pub fn is_installed(db: &day_persistence::ModelContainer) -> bool {
     db.try_with_connection(|c| {
-        Ok(!rows(
+        any(
             c,
             "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('_news_dav_guard','_day_sync_config')",
             &[],
-        )?
-        .is_empty())
+        )
     })
     .unwrap_or(true)
 }
@@ -318,14 +310,14 @@ pub fn detach(db: &day_persistence::ModelContainer) -> Result<(), DbError> {
         c.begin()?;
         let result = (|| {
             c.execute_batch("PRAGMA defer_foreign_keys=ON")?;
-            let objects = rows(c, "SELECT type,name FROM sqlite_master WHERE type IN ('trigger','table','index') AND (substr(name,1,10)='_day_sync_' OR substr(name,1,10)='_news_dav_') ORDER BY type DESC", &[])?;
-            for r in objects {
-                let kind = match r[0].as_text()? { "trigger" => "TRIGGER", "table" => "TABLE", "index" => "INDEX", _ => return Err(err()) };
-                let name = r[1].as_text()?.replace('"', "\"\"");
+            let objects = c.query_as::<(String, String)>("SELECT type,name FROM sqlite_master WHERE type IN ('trigger','table','index') AND (substr(name,1,10)='_day_sync_' OR substr(name,1,10)='_news_dav_') ORDER BY type DESC", &[])?;
+            for (kind, name) in objects {
+                let kind = match kind.as_str() { "trigger" => "TRIGGER", "table" => "TABLE", "index" => "INDEX", _ => return Err(err()) };
+                let name = name.replace('"', "\"\"");
                 c.execute_batch(&format!("DROP {kind} IF EXISTS \"{name}\""))?;
             }
             // This is a declared model table: retain its schema/fingerprint, clear its mirror.
-            if !rows(c, "SELECT name FROM sqlite_master WHERE type='table' AND name='sync_bookmarks'", &[])?.is_empty() {
+            if any(c, "SELECT name FROM sqlite_master WHERE type='table' AND name='sync_bookmarks'", &[])? {
                 c.execute("DELETE FROM sync_bookmarks", &[])?;
             }
             c.commit()
@@ -338,21 +330,18 @@ pub fn detach(db: &day_persistence::ModelContainer) -> Result<(), DbError> {
 /// Collection identities are never recycled after deletion in a synchronized library.
 pub fn collection_id_used(db: &day_persistence::ModelContainer, id: u64) -> bool {
     db.try_with_connection(|c| {
-        if rows(
+        if !any(
             c,
             "SELECT name FROM sqlite_master WHERE name='_news_dav_layout_values'",
             &[],
-        )?
-        .is_empty()
-        {
+        )? {
             return Ok(false);
         }
-        Ok(!rows(
+        any(
             c,
             "SELECT feed FROM _news_dav_layout_values WHERE kind='collection' AND feed=?",
             &[text(id.to_string())],
-        )?
-        .is_empty())
+        )
     })
     .unwrap_or(false)
 }

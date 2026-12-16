@@ -1453,6 +1453,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "daynews-ext-youtube"
+version = "0.4.0"
+dependencies = [
+ "daynews-extensions",
+ "url",
+]
+
+[[package]]
+name = "daynews-extensions"
+version = "0.4.0"
+dependencies = [
+ "url",
+]
+
+[[package]]
 name = "daynews-feed"
 version = "0.4.0"
 dependencies = [
@@ -1772,6 +1787,8 @@ dependencies = [
  "day-spec",
  "daynews-core",
  "daynews-db",
+ "daynews-ext-youtube",
+ "daynews-extensions",
  "daynews-feed",
  "daynews-opml",
  "daynews-sync",
@@ -1780,8 +1797,10 @@ dependencies = [
  "futures-util",
  "html5ever 0.39.0",
  "image",
+ "semver",
  "serde",
  "serde_json",
+ "toml",
  "url",
 ]
 

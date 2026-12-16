@@ -287,6 +287,13 @@ flow:
   - tap: { id: reader_script_close }
   - screenshot: { name: settings-reader, window: day.preferences, only_on: [macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui] }
   - screenshot: { name: settings-reader, only_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
+  - navigate: { route: settings/extensions, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
+  - nav_back: { only_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
+  - tap: { id: prefs_group:extensions, only_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
+  - wait_for: { id: extension_youtube_enabled }
+  - assert_visible: { id: extension_youtube_auto }
+  - screenshot: { name: settings-extensions, window: day.preferences, only_on: [macos-appkit, macos-gtk, macos-qt, linux-gtk, linux-qt, windows-winui] }
+  - screenshot: { name: settings-extensions, only_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   # The activity log is device-local and available on native builds.
   - navigate: { route: settings/accounts, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - nav_back: { only_on: [ios-uikit, android-material, harmony-arkui] }

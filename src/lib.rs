@@ -14,6 +14,7 @@ mod activity;
 mod badges;
 mod commands;
 mod dashboard;
+mod extensions;
 mod extraction;
 mod feed_icons;
 mod feed_list;

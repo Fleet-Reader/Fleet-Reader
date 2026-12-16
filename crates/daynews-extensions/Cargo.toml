@@ -1,0 +1,11 @@
+[package]
+name = "daynews-extensions"
+version.workspace = true
+edition = "2024"
+license = "GPL-2.0-or-later"
+
+[dependencies]
+url = "2"
+
+[lints]
+workspace = true

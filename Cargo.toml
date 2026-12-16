@@ -53,6 +53,8 @@ day-piece-settings = "0.*"
 day-piece-appfair = "0.*"
 day = { package = "day-app", version = "0.*", features = ["model"] }
 day-piece-webview = "0.*"
+daynews-extensions = { version = "0.*", path = "crates/daynews-extensions" }
+daynews-ext-youtube = { version = "0.*", path = "crates/daynews-ext-youtube" }
 daynews-feed = { version = "0.*", path = "crates/daynews-feed" }
 daynews-core = { version = "0.*", path = "crates/daynews-core" }
 daynews-sync = { version = "0.*", path = "crates/daynews-sync" }
@@ -77,6 +79,8 @@ proguard = ["platform/android/worker-room.pro"]
 
 [build-dependencies]
 day-build = "0.*"
+toml = "1"
+semver = "1"
 
 [lints]
 workspace = true
@@ -88,6 +92,8 @@ members = [
     "crates/daynews-core",
     "crates/daynews-db",
     "crates/daynews-feed",
+    "crates/daynews-extensions",
+    "crates/daynews-ext-youtube",
     "crates/daynews-opml",
     "crates/daynews-time",
     "crates/daynews-sync",

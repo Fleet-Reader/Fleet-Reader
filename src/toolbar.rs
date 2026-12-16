@@ -55,7 +55,13 @@ pub fn feed_items(list_shown: Signal<bool>) -> Vec<ToolbarEntry> {
     if phone_bottom_bar() {
         // The filter and New Feed ride the bottom bar on a phone (`bottom_bar`).
         items.push(refresh_item());
-        items.extend(bottom_bar(list_shown.get()));
+        let list_showing = list_shown.get();
+        if capability(Cap::NavDrawer) == Support::Native && (list_showing || sync_cancellable()) {
+            // The drawer stays over a destination. Keep New Feed in its overflow when
+            // Mark All as Read or Cancel occupies the bottom bar's trailing slot.
+            items.push(new_feed_item().placement(ToolbarPlacement::Secondary));
+        }
+        items.extend(bottom_bar(list_showing));
     } else if cfg!(feature = "appkit") {
         // Only Refresh and the filter over a Mac's sidebar; the rest sit over the list
         // (`list_items`). AppKit folds the toolbar's search field into a magnifier whenever

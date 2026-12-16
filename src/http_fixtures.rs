@@ -19,6 +19,17 @@ pub(crate) fn install() {
         }
         if http { simulation.handle(|_, url| url.starts_with("https://dayscript.invalid/"), |request| {
             use day_part_http::simulation::Reply;
+            // Synthetic YouTube-style Atom item. The walkthrough checks the deferred
+            // frame without contacting the video service.
+            if request.url == "https://dayscript.invalid/videos.xml" {
+                return Ok(Reply::new(200, br#"<feed xmlns="http://www.w3.org/2005/Atom">
+                    <id>urn:fixture:channel</id><title>Video fixture</title>
+                    <updated>2026-10-01T12:00:00Z</updated>
+                    <entry><id>urn:fixture:video</id><title>Video article</title>
+                    <link rel="alternate" href="https://www.youtube.com/watch?v=abc123_-XYZ&amp;list=ignored"/>
+                    <updated>2026-10-01T12:00:00Z</updated><summary>Fixture description.</summary>
+                    </entry></feed>"#.to_vec()).header("Content-Type","application/atom+xml"));
+            }
             if request.url != "https://dayscript.invalid/feed.json" { return Ok(Reply::new(404, Vec::new())); }
             if request.headers.iter().any(|(k,v)| k.eq_ignore_ascii_case("if-none-match") && v == "\"fixture-1\"") {
                 return Ok(Reply::new(304, Vec::new()).header("ETag", "\"fixture-1\""));

@@ -26,6 +26,8 @@ The libraries live under `crates/`; the UI crate is the repository root.
 | `crates/daynews-opml` | OPML parse + serialize, nested folders | quick-xml |
 | `crates/daynews-time` | the wall clock and the reader's UTC offset, asked of the host | libc (unix), day-toolkit-dom (web) |
 | `crates/daynews-feed` | fetching and parsing RSS/RDF/Atom/JSON Feed, normalized | feed-rs, day-part-http, `daynews-time` |
+| `crates/daynews-extensions` | reader provider contract, matching and frame validation | url |
+| `crates/daynews-ext-youtube` | YouTube URL recognition and privacy-enhanced video embeds | `daynews-extensions`, url |
 | `crates/daynews-sync` | provider contracts, Feedbin adapter, synchronization engine, HTTP fixtures | day-part-http, serde, chrono, httpdate |
 | `crates/daynews-credentials` | native credential vaults | keyring, day-bridge |
 | `crates/daynews-db` | the store: models, relations, FTS5, queries | day-persistence, day-model, day-macros, `daynews-time`, `daynews-sync` |
@@ -611,6 +613,38 @@ bottom of a scrolled demo article for visual regression checks in both appearanc
 `dayscript/reader-swipes.yaml` tests the shared selection/retention contract; actual gestures,
 cancellation and boundaries are covered by `tests/ios-navigation` and
 `tests/android-reader-paging.py`. Harmony runtime gesture validation belongs in CI.
+
+The reader shows the feed item's primary URL between its headline and date, including when
+full-text extraction follows a redirect.
+
+**Reader extensions.** The app registers built-in Rust providers in `src/extensions.rs`.
+The `daynews-extensions` registry asks enabled providers in order about the item's original
+URL. The first valid video wins. Providers receive a parsed URL and supply an HTTPS embed URL, exact
+frame origins and an aspect ratio. They have no access through this API to the database,
+credentials, browser profile or HTTP client. Fleet Reader controls markup, localization,
+preferences, navigation and the lifetime of the player. Ordinary items keep the existing
+resource reader, and the text reader remains available on platforms without a WebView.
+
+`daynews-ext-youtube` recognizes individual watch, short, live, embed and youtu.be links.
+Only the validated video ID goes into the embed. Under Settings → Extensions the player is
+enabled by default. On supported engines the reader waits for Load video player before
+contacting YouTube. Automatic loading is opt-in and applies only to visible articles outside private
+browsing. Watch on YouTube opens the original item in the feed's browser profile.
+
+On WebView 0.7 and newer with native HTML support the app gives the generated article an
+HTTPS origin derived from its app ID. This supplies the [player referrer](https://developers.google.com/youtube/terms/required-minimum-functionality)
+without fetching the article wrapper. Only `https://www.youtube-nocookie.com` can host the
+player frame. Native media suspension pauses hidden pages. On other engines the pager
+unloads a playing frame when hidden and restores it on return.
+
+The web app uses its own site origin and applies the same frame policy to its resource
+document. Native engines without an HTTPS document origin, including WebView 0.6.2 in the
+current release lock, show Watch on YouTube and disable automatic loading. The app selects
+the available API from Cargo.lock at build time. No hosted player page is required.
+
+Run `dayscript/reader-extensions.yaml` on AppKit with `DAY_NEWS_HTTP_TEST=1` and an empty
+library and preferences directory. It uses a synthetic Atom item and a blank test frame
+to check deferred loading and reconfiguration without requesting a video.
 
 Copy Article Link uses the displayed article URL and Day's asynchronous clipboard API, started
 inside the user action for browser permissions. It is available in Article and the secondary

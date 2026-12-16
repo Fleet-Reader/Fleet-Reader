@@ -143,6 +143,7 @@ pub fn install() -> Prefs {
         .group(articles_group())
         .group(reader_group())
         .group(browser_group())
+        .group(extensions_group())
         .group(feeds_group(pruned));
     #[cfg(all(not(target_arch = "wasm32"), not(feature = "experimental-webdav")))]
     let prefs = prefs.group(
@@ -384,6 +385,33 @@ fn color_row(
         .align(VAlign::Center)
         .grow(Dimension::Width)
     })
+}
+
+pub static YOUTUBE: Pref<bool> = Pref::new("news.extensions.youtube.enabled", || true);
+pub static YOUTUBE_AUTO: Pref<bool> = Pref::new("news.extensions.youtube.auto", || false);
+
+fn extensions_group() -> Group {
+    let inline = crate::extensions::inline_available();
+    Group::new("extensions", res::str::settings_extensions())
+        .icon(Symbol::Play)
+        .section(
+            Section::new()
+                .title(res::str::extension_youtube())
+                .row(
+                    rows::toggle(&YOUTUBE, res::str::extension_youtube_enable())
+                        .id(day::id!(extension_youtube_enabled)),
+                )
+                .row(
+                    rows::toggle(&YOUTUBE_AUTO, res::str::extension_youtube_auto())
+                        .enabled(move || inline && YOUTUBE.get() && !INCOGNITO.get())
+                        .id(day::id!(extension_youtube_auto)),
+                )
+                .footer(if inline {
+                    res::str::extension_youtube_note()
+                } else {
+                    res::str::extension_youtube_fallback()
+                }),
+        )
 }
 
 fn browser_group() -> Group {

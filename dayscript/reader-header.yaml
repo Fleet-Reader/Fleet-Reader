@@ -13,6 +13,10 @@ flow:
       id: reader_web
       script: "window.innerWidth > 480 || Math.abs(parseFloat(getComputedStyle(document.getElementById('reader-title')).fontSize) / parseFloat(getComputedStyle(document.body).fontSize) - 1.4) < 0.01"
       text: 'true'
+  - web_eval:
+      id: reader_web
+      script: "(() => { const row = document.getElementById('reader-title').nextElementSibling; const link = row.querySelector('a'); return link?.id === 'reader-url' && link.textContent === link.href && row.nextElementSibling.matches('.when'); })()"
+      text: 'true'
   - screenshot: reader-header-top
   - web_eval: { id: reader_web, script: 'window.scrollTo(0, 500); true', text: 'true' }
   - pause: { secs: 1 }

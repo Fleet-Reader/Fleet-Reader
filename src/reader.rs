@@ -2,6 +2,7 @@
 //! The article pane: a native web view showing the feed's own HTML, wrapped in a readable
 //! document of our own so text is legible and matches the app's appearance.
 
+use crate::extensions::Player;
 use crate::format::full_date;
 use crate::theme;
 use day::prelude::*;
@@ -11,9 +12,18 @@ use daynews_core::StoredArticle;
 /// Why quoting a string for a script cannot fail.
 const STRING_JSON: &str = "a string always serializes to JSON";
 
-fn document(a: &StoredArticle, control_above: bool) -> String {
+fn document(
+    a: &StoredArticle,
+    primary_url: Option<&str>,
+    control_above: bool,
+    player: Option<&Player>,
+    visible: bool,
+) -> String {
     let mut document = document_with_style(
         a,
+        primary_url,
+        player,
+        visible,
         day::dark_mode(),
         &day::reactive::untrack(crate::reader_styles::style),
     );
@@ -50,11 +60,21 @@ fn document(a: &StoredArticle, control_above: bool) -> String {
 
 #[cfg(test)]
 fn document_in_appearance(a: &StoredArticle, dark: bool) -> String {
-    document_with_style(a, dark, &crate::reader_styles::ReaderStyle::default())
+    document_with_style(
+        a,
+        a.url.as_deref(),
+        crate::extensions::player(a.url.as_deref()).as_ref(),
+        true,
+        dark,
+        &crate::reader_styles::ReaderStyle::default(),
+    )
 }
 
 fn document_with_style(
     a: &StoredArticle,
+    primary_url: Option<&str>,
+    player: Option<&Player>,
+    visible: bool,
     dark: bool,
     style: &crate::reader_styles::ReaderStyle,
 ) -> String {
@@ -88,6 +108,16 @@ fn document_with_style(
         Some(author) => format!(r#" <span class="by">{}</span>"#, escape(author)),
         None => String::new(),
     };
+    let article_url = primary_url.and_then(crate::extraction::web_url);
+    let url_row = article_url
+        .as_ref()
+        .map(|url| {
+            let url = escape(url.as_str());
+            format!(r#"<p class="article-url"><a id="reader-url" href="{url}">{url}</a></p>"#)
+        })
+        .unwrap_or_default();
+    let video = player.map(|p| p.markup(a.id, visible)).unwrap_or_default();
+    let policy = player.map(Player::frame_policy).unwrap_or_default();
     let when = escape(&full_date(a.published_at));
     let link = a
         .url
@@ -101,11 +131,11 @@ fn document_with_style(
         })
         .unwrap_or_else(|| escape(&a.feed_title));
 
-    // A self-contained document with no external assets: the reader must render the same
-    // offline, and pulling remote CSS would leak the reader's activity to third parties.
+    // The stylesheet is local even when the user opts into an external player.
     format!(
         r#"<!doctype html>
 <html><head><meta charset="utf-8">
+{policy}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {base}
 <style>
@@ -126,6 +156,12 @@ fn document_with_style(
   .rule {{ border: none; border-top: 1px solid {rule}; margin: 0 0 16px; }}
   h1.t {{ font-size: 1.85em; line-height: 1.2; letter-spacing: -0.012em; margin: 0 0 8px;
           font-weight: 700; }}
+  .article-url {{ font-size: 0.87em; line-height: 1.4; margin: 0 0 8px; overflow-wrap: anywhere; }}
+  #reader-video {{ margin: 0 0 22px; }}
+  #reader-video iframe:not([hidden]) {{ display: block; width: 100%; min-height: 200px; border: 0; }}
+  #reader-load-video:not([hidden]) {{ display:block; width:100%; padding:1em; margin-bottom:.4em;
+    background:{alt}; color:{accent}; font:inherit; border:1px solid {rule}; border-radius:10px; cursor:pointer; }}
+  #reader-watch-video {{ font-size: .87em; }}
   .when {{ color: {muted}; font-size: 0.74em; letter-spacing: 0.06em; text-transform: uppercase;
            margin: 0 0 22px; }}
   a, #reader-load-full {{ color: {accent}; }}
@@ -193,7 +229,9 @@ fn document_with_style(
 <p class="mast">{link}{byline}</p>
 <hr class="rule">
 <h1 class="t" id="reader-title">{title}</h1>
+{url_row}
 <p class="when">{when}</p>
+{video}
 <div id="reader-feed-content">{body}</div>
 <div id="reader-full-slot"></div>
 <div id="reader-link-tooltip" role="tooltip" hidden></div>
@@ -257,12 +295,61 @@ pub(crate) fn escape(s: &str) -> String {
     out
 }
 
+/// The pager retains adjacent pages. Native suspension preserves a loaded
+/// player. Engines that cannot pause cross-origin video unload the frame.
+fn player_lifecycle(
+    web: day_piece_webview::WebView,
+    view: crate::reader_view::ReaderView,
+) -> day_piece_webview::WebView {
+    #[cfg(webview_generated_html)]
+    let native = day_piece_webview::media_suspension_support() == Support::Native;
+    #[cfg(not(webview_generated_html))]
+    let native = false;
+    if day_core::environment::<crate::reader_pager::PageSlot>().is_some() {
+        watch(
+            move || (view.visible.get(), view.ready.get()),
+            move |&(visible, ready), _| {
+                if !ready || (!visible && native) {
+                    return;
+                }
+                let task = day::task(async move {
+                    let _ = view
+                        .engine
+                        .eval(if visible {
+                            r#"(() => {
+                        const frame = document.querySelector('#reader-video iframe[data-resume]');
+                        if (frame) {
+                            frame.removeAttribute('data-resume');
+                            document.getElementById('reader-load-video').click();
+                        }
+                    })()"#
+                        } else {
+                            r#"(() => {
+                        const frame = document.querySelector('#reader-video iframe[src]');
+                        if (frame) {
+                            frame.setAttribute('data-resume', '');
+                            frame.removeAttribute('src');
+                        }
+                    })()"#
+                        })
+                        .await;
+                });
+                day::reactive::Scope::current().on_cleanup(move || task.abort());
+            },
+        );
+    }
+    #[cfg(webview_generated_html)]
+    let web = web.media_suspended(move || !view.visible.get());
+    web
+}
+
 /// The open article, rendered the way this backend can.
 ///
 /// Where there is a web engine the generated document goes to the web view. A backend
 /// without one gets a composed text reader instead of a placeholder leaf.
 fn reader_body(
-    provider: ResourceProvider,
+    web: day_piece_webview::WebView,
+    has_player: bool,
     page: Signal<String>,
     go: Trigger,
     reload: Trigger,
@@ -277,6 +364,11 @@ fn reader_body(
     } else {
         let scene = daynews_core::scene();
         let js = view.engine;
+        let web = if has_player {
+            player_lifecycle(web, view)
+        } else {
+            web
+        };
         watch(
             || (crate::reader_styles::style(), day::dark_mode()),
             move |_, _| crate::reader_styles::apply_to(js),
@@ -331,8 +423,7 @@ fn reader_body(
             .article
             .with_untracked(|a| a.as_ref().map(|a| crate::site_browser::profile(a.feed_id)))
             .unwrap_or_default();
-        crate::reader_menu::article_menu(web_view_resources(provider, "reader.html"), scene, view)
-            .url_binding(page)
+        crate::reader_menu::article_menu(web, scene, view)
             .profile(profile)
             .js(js)
             .on_load(move || {
@@ -378,6 +469,11 @@ fn reader_body(
             .go(go)
             .reload(reload)
             .on_external_link(move |url| {
+                // A superseded local document can surface as a cancelled navigation.
+                #[cfg(webview_generated_html)]
+                if url.starts_with(env!("READER_ORIGIN")) {
+                    return day_piece_webview::LinkPolicy::Ignore;
+                }
                 if !view.visible.get_untracked() {
                     return day_piece_webview::LinkPolicy::Ignore;
                 }
@@ -508,6 +604,22 @@ fn article_text() -> impl Piece {
             .font(Font::Title2)
             .bold()
             .color(theme::TEXT),
+            keyed(
+                move || {
+                    st.article.with(|a| {
+                        let a = a.as_ref()?;
+                        let url = crate::extraction::web_url(a.url.as_deref()?)?;
+                        Some((a.feed_id, String::from(url)))
+                    })
+                },
+                |(feed, url)| {
+                    let feed = *feed;
+                    link(url.clone(), url.clone())
+                        .font(Font::Footnote)
+                        .on_link(move |url| crate::site_browser::open_link(url, Some(feed)))
+                        .id(day::id!(reader_url))
+                },
+            ),
             label(move || {
                 st.article
                     .get()
@@ -564,16 +676,19 @@ pub fn reader_pane() -> AnyPiece {
 pub(crate) fn reader_document(chrome: bool) -> impl Piece {
     let st = daynews_core::scene();
     let view = crate::reader_view::ReaderView::ambient();
-    // The resource provider serves UI-thread-rendered HTML through every backend's
-    // app resource channel, whose link policy also handles the inline load action.
+    let player = day::reactive::Memo::new(move || {
+        st.article
+            .with(|article| crate::extensions::player(article.as_ref()?.url.as_deref()))
+    });
+    // Both WebView APIs read the same immutable UI-thread-rendered document.
     // Each window owns its document; native IO callbacks never touch UI signals.
-    let content = std::sync::Arc::new(std::sync::RwLock::new(Vec::<u8>::new()));
+    let content = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::<str>::from("")));
     let shared = content.clone();
     let provider = ResourceProvider::new(move |request| {
         if request.path == "reader.html" {
             ResourceResponse::new(
                 "text/html; charset=utf-8",
-                shared.read().unwrap_or_else(|e| e.into_inner()).clone(),
+                shared.read().unwrap_or_else(|e| e.into_inner()).as_bytes(),
             )
         } else {
             ResourceResponse::not_found()
@@ -583,7 +698,9 @@ pub(crate) fn reader_document(chrome: bool) -> impl Piece {
     let page = Signal::new(document_url.clone());
     let go = Trigger::new();
     let reload = Trigger::new();
-    let rendered = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
+    #[cfg(webview_generated_html)]
+    let generated = content.clone();
+    let rendered = std::rc::Rc::new(std::cell::RefCell::new(None));
     let document_load = std::rc::Rc::new(std::cell::RefCell::new(
         None::<crate::load_diagnostics::Load>,
     ));
@@ -599,6 +716,7 @@ pub(crate) fn reader_document(chrome: bool) -> impl Piece {
             (
                 st.article
                     .with(|a| a.as_ref().map(|a| (a.id, a.url.clone()))),
+                player.get(),
                 view.active.get(),
                 view.extracted.get(),
                 day::locale().get(),
@@ -609,7 +727,7 @@ pub(crate) fn reader_document(chrome: bool) -> impl Piece {
                 }),
             )
         },
-        move |_| {
+        move |(_, player, ..)| {
             let original = st.article.get_untracked();
             // A different article is a navigation, not a reload of the previous document:
             // web engines restore the old scroll offset when reloading the same URL.
@@ -617,28 +735,28 @@ pub(crate) fn reader_document(chrome: bool) -> impl Piece {
                 .as_ref()
                 .map(|a| format!("{document_url}?article={}", a.id))
                 .unwrap_or_else(|| document_url.clone());
-            let key = original.as_ref().map(|a| {
-                format!(
-                    "{}:{:?}:{:?}:{:?}:{}",
-                    a.id,
-                    a.url,
-                    day::locale().get_untracked(),
-                    crate::reader_options::options(Some(a.feed_id)).inline,
-                    crate::site_browser::incognito()
-                )
-            });
-            let inline_live = original
+            let inline = original
                 .as_ref()
                 .is_some_and(|a| crate::reader_options::options(Some(a.feed_id)).inline);
-            if inline_live && *rendered.borrow() == key && view.ready.get_untracked() {
+            let key = original.as_ref().map(|a| {
+                (
+                    a.id,
+                    a.url.clone(),
+                    day::locale().get_untracked(),
+                    inline,
+                    crate::site_browser::incognito(),
+                    player.clone(),
+                )
+            });
+            if inline && *rendered.borrow() == key && view.ready.get_untracked() {
                 view.show_inline_content(st);
                 return;
             }
             *rendered.borrow_mut() = key;
             view.ready.set(false);
-            let inline = original
-                .as_ref()
-                .is_some_and(|a| crate::reader_options::options(Some(a.feed_id)).inline);
+            // Full-article extraction may redirect. Its URL resolves the extracted HTML;
+            // the article header always identifies the link the feed supplied.
+            let primary_url = original.as_ref().and_then(|a| a.url.clone());
             let article = if inline {
                 original
             } else {
@@ -657,7 +775,15 @@ pub(crate) fn reader_document(chrome: bool) -> impl Piece {
             });
             let mut doc = article
                 .as_ref()
-                .map(|a| document(a, !inline && view.active.get_untracked()))
+                .map(|a| {
+                    document(
+                        a,
+                        primary_url.as_deref(),
+                        !inline && view.active.get_untracked(),
+                        player.as_ref(),
+                        view.visible.get_untracked(),
+                    )
+                })
                 .unwrap_or_default();
             if let Some(load) = &load {
                 doc = doc.replacen(
@@ -676,7 +802,7 @@ pub(crate) fn reader_document(chrome: bool) -> impl Piece {
                 );
             }
             *pending_document.borrow_mut() = load;
-            *content.write().unwrap_or_else(|e| e.into_inner()) = doc.into_bytes();
+            *content.write().unwrap_or_else(|e| e.into_inner()) = doc.into();
             if (day_piece_webview::support() == Support::Unsupported
                 || (crate::site_browser::incognito()
                     && day_piece_webview::private_browsing_support() == Support::Unsupported))
@@ -687,7 +813,11 @@ pub(crate) fn reader_document(chrome: bool) -> impl Piece {
                     .finish(load.article(), "text_prepared");
                 load.finish("text_prepared", serde_json::json!({}));
             }
-            if page.get_untracked() != next_page {
+            // Generated HTML snapshots are replaced with go. A reload would
+            // restore the old snapshot when extraction changes the same item.
+            if page.get_untracked() != next_page
+                || player.as_ref().is_some_and(Player::native_origin)
+            {
                 page.set(next_page);
                 go.notify();
             } else {
@@ -740,6 +870,8 @@ pub(crate) fn reader_document(chrome: bool) -> impl Piece {
             move || st.article.get().is_some(),
             move || {
                 let provider = provider.clone();
+                #[cfg(webview_generated_html)]
+                let generated = generated.clone();
                 let document_load = document_load.clone();
                 keyed(
                     move || {
@@ -752,6 +884,7 @@ pub(crate) fn reader_document(chrome: bool) -> impl Piece {
                                     #[cfg(feature = "appkit")]
                                     article.id,
                                     crate::site_browser::profile(article.feed_id).storage_key(),
+                                    player.get(),
                                     crate::settings::BROWSER.get(),
                                     day::locale().get(),
                                 )
@@ -759,8 +892,32 @@ pub(crate) fn reader_document(chrome: bool) -> impl Piece {
                         })
                     },
                     move |_| {
+                        let player = player.get();
+                        let resources = || {
+                            web_view_resources(provider.clone(), "reader.html").url_binding(page)
+                        };
+                        #[cfg(webview_generated_html)]
+                        let web = if let Some(video) = player.as_ref().filter(|p| p.native_origin())
+                        {
+                            let html = generated.clone();
+                            let Ok(web) = day_piece_webview::web_view_html_shared(
+                                move || html.read().unwrap_or_else(|e| e.into_inner()).clone(),
+                                env!("READER_ORIGIN"),
+                            )
+                            .and_then(|web| {
+                                web.allowed_frame_origins(video.origins().iter().copied())
+                            }) else {
+                                return article_text().any();
+                            };
+                            web
+                        } else {
+                            resources()
+                        };
+                        #[cfg(not(webview_generated_html))]
+                        let web = resources();
                         reader_body(
-                            provider.clone(),
+                            web,
+                            player.as_ref().is_some_and(Player::inline),
                             page,
                             go,
                             reload,
@@ -788,7 +945,7 @@ mod tests {
     #[test]
     fn document_escapes_metadata_and_resolves_publication_links() {
         // Synthetic publication data, not app-owned UI strings.
-        let article = daynews_core::StoredArticle {
+        let mut article = daynews_core::StoredArticle {
             id: 1,
             feed_id: 1,
             feed_title: "Fixture & source".into(),
@@ -806,5 +963,53 @@ mod tests {
         assert!(html.contains("&lt;Fixture author&gt;"));
         assert!(html.contains(r#"<base href="https://fixture.example/posts/story?x=1&amp;y=2">"#));
         assert!(html.contains(r#"<img src="../image.png">"#));
+        let (_, after_title) = html.split_once("</h1>").unwrap();
+        let (links, _) = after_title.split_once(r#"<p class="when">"#).unwrap();
+        let url = "https://fixture.example/posts/story?x=1&amp;y=2";
+        assert!(links.contains(&format!(r#"<a id="reader-url" href="{url}">{url}</a>"#)));
+        assert_eq!(links.matches("<a ").count(), 1);
+        // An extracted document can have a different base while its header keeps the feed URL.
+        let redirected = super::document_with_style(
+            &article,
+            Some("https://fixture.example/original"),
+            None,
+            true,
+            false,
+            &crate::reader_styles::ReaderStyle::default(),
+        );
+        assert!(redirected.contains(r#"id="reader-url" href="https://fixture.example/original""#));
+        assert!(
+            redirected.contains(r#"<base href="https://fixture.example/posts/story?x=1&amp;y=2">"#)
+        );
+        assert!(!html.contains(r#"<div id="reader-video">"#));
+        article.url = Some("https://www.youtube.com/watch?v=abc123_-XYZ".into());
+        let html = super::document_in_appearance(&article, false);
+        assert_eq!(
+            html.contains(r#"id="reader-load-video""#),
+            crate::extensions::inline_available()
+        );
+        assert!(!html.contains(" src=\"https://"));
+        let original_url = article.url.clone();
+        let player = crate::extensions::player(original_url.as_deref());
+        article.url = Some("https://fixture.example/redirected".into());
+        let redirected = super::document_with_style(
+            &article,
+            original_url.as_deref(),
+            player.as_ref(),
+            true,
+            false,
+            &crate::reader_styles::ReaderStyle::default(),
+        );
+        assert!(redirected.contains(r#"<base href="https://fixture.example/redirected">"#));
+        assert!(
+            redirected
+                .contains(r#"id="reader-url" href="https://www.youtube.com/watch?v=abc123_-XYZ""#)
+        );
+        assert!(redirected.contains(r#"id="reader-watch-video""#));
+        assert!(html.contains(r#"id="reader-watch-video" href="day-news-reader://browse/1""#));
+        for absent in [None, Some("file:///fixture/private".into())] {
+            article.url = absent;
+            assert!(!super::document_in_appearance(&article, true).contains(r#"id="reader-url""#));
+        }
     }
 }

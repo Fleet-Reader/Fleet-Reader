@@ -1,0 +1,63 @@
+# AppKit. Use DAY_NEWS_HTTP_TEST=1 and isolated preferences and data.
+name: reader-extensions
+description: Check deferred video loading, the browser fallback and the extension setting.
+flow:
+  - wait_for: { id: nav, timeout_secs: 30 }
+  - navigate: { route: settings/extensions }
+  - wait_for: { id: extension_youtube_enabled }
+  - toggle: { id: extension_youtube_enabled, value: true }
+  - close_window: { window: day.preferences }
+  - navigate: { route: "" }
+  - toolbar: { item: new_feed }
+  - wait_for: { id: feed_url }
+  - input: { id: feed_url, text: "https://dayscript.invalid/videos.xml" }
+  - tap: { id: feed_verify }
+  - tap: { id: feed_subscribe }
+  - wait_for: { id: article_row:0 }
+  - select: { id: timeline, index: 0 }
+  - wait_for: { id: reader_web }
+  - web_eval: { id: reader_web, script: "document.querySelector('#reader-url').href", text: "https://www.youtube.com/watch?v=abc123_-XYZ&list=ignored" }
+  - web_eval: { id: reader_web, script: "!!document.querySelector('#reader-video #reader-watch-video')", text: "true" }
+  - web_eval:
+      id: reader_web
+      script: |
+        (() => {
+          const frame = document.querySelector('#reader-video iframe');
+          if (location.protocol !== 'https:') return !frame;
+          return frame.hidden && !frame.hasAttribute('src') &&
+            frame.dataset.src === 'https://www.youtube-nocookie.com/embed/abc123_-XYZ?playsinline=1' &&
+            document.querySelector('meta[http-equiv]').content === 'frame-src https://www.youtube-nocookie.com';
+        })()
+      text: "true"
+  - screenshot: video-deferred
+  - navigate: { route: settings/extensions }
+  - wait_for: { id: extension_youtube_enabled }
+  - screenshot: { name: extensions, window: day.preferences }
+  - toggle: { id: extension_youtube_enabled, value: false }
+  - close_window: { window: day.preferences }
+  - navigate: { route: all }
+  - wait_for: { id: article_row:0 }
+  - select: { id: timeline, index: 0 }
+  - wait_for: { id: reader_web }
+  - web_eval: { id: reader_web, script: "!!document.getElementById('reader-url') && !document.getElementById('reader-video')", text: "true" }
+  - screenshot: video-disabled
+  - navigate: { route: settings/extensions }
+  - toggle: { id: extension_youtube_enabled, value: true }
+  - close_window: { window: day.preferences }
+  - navigate: { route: all }
+  - wait_for: { id: article_row:0 }
+  - select: { id: timeline, index: 0 }
+  - wait_for: { id: reader_web }
+  - web_eval: { id: reader_web, script: "!!document.querySelector('#reader-video #reader-watch-video')", text: "true" }
+  # Substitute a local blank frame before exercising the actual button.
+  - web_eval:
+      id: reader_web
+      script: |
+        (() => {
+          const f = document.querySelector('#reader-video iframe');
+          if (!f) return location.protocol !== 'https:';
+          f.dataset.src = 'about:blank';
+          document.getElementById('reader-load-video').click();
+          return f.src === 'about:blank' && !f.hidden;
+        })()
+      text: "true"

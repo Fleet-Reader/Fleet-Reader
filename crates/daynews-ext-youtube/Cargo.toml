@@ -1,0 +1,12 @@
+[package]
+name = "daynews-ext-youtube"
+version.workspace = true
+edition = "2024"
+license = "GPL-2.0-or-later"
+
+[dependencies]
+url = "2"
+daynews-extensions = { version = "0.*", path = "../daynews-extensions" }
+
+[lints]
+workspace = true

@@ -254,7 +254,11 @@ flow:
   - tap: { id: prefs_group:articles, only_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - wait_for: { id: list_size_slider }
   - assert_value: { id: list_size_slider, value: 120, skip_on: [ios-uikit, harmony-arkui, linux-gtk, macos-gtk, windows-winui] }
-  - assert_value: { id: preview_lines_picker, value: 2 }
+  # day-piece-settings 0.8.3 reports zero for every Android choice. Keep driving
+  # the rows and capture their native captions until the lock includes Day 8f33ebd9.
+  # tests/android-settings-choices.py verifies each caption through UI Automator.
+  - screenshot: { name: settings-preview-reset, only_on: [android-material] }
+  - assert_value: { id: preview_lines_picker, value: 2, skip_on: [android-material] }
   - navigate: { route: settings/browser, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - nav_back: { only_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - tap: { id: prefs_group:browser, only_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
@@ -266,15 +270,16 @@ flow:
   - wait_for: { id: retention_picker }
   - assert_visible: { id: refresh_interval_picker }
   - select: { id: refresh_interval_picker, index: 0 }
-  - assert_value: { id: refresh_interval_picker, value: 0 }
+  - assert_value: { id: refresh_interval_picker, value: 0, skip_on: [android-material] }
   - select: { id: refresh_interval_picker, index: 1 }
-  - assert_value: { id: refresh_interval_picker, value: 1 }
+  - assert_value: { id: refresh_interval_picker, value: 1, skip_on: [android-material] }
   - select: { id: refresh_interval_picker, index: 2 }
-  - assert_value: { id: refresh_interval_picker, value: 2 }
+  - assert_value: { id: refresh_interval_picker, value: 2, skip_on: [android-material] }
   - select: { id: refresh_interval_picker, index: 4 }
-  - assert_value: { id: refresh_interval_picker, value: 4 }
+  - screenshot: { name: settings-refresh-interval, only_on: [android-material] }
+  - assert_value: { id: refresh_interval_picker, value: 4, skip_on: [android-material] }
   - select: { id: refresh_interval_picker, index: 0 }
-  - assert_value: { id: refresh_interval_picker, value: 0 }
+  - assert_value: { id: refresh_interval_picker, value: 0, skip_on: [android-material] }
   - navigate: { route: settings/reader, skip_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - nav_back: { only_on: [ios-uikit, android-material, harmony-arkui, web-dom] }
   - tap: { id: prefs_group:reader, only_on: [ios-uikit, android-material, harmony-arkui, web-dom] }

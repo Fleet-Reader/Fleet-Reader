@@ -45,6 +45,9 @@ jobs:
     with:
       targets: windows-winui, macos-appkit, linux-gtk, linux-qt, ios-uikit, android-material, harmony-arkui, web-dom
       scripts: dayscript/seed-demo.yaml dayscript/reader-swipes.yaml dayscript/walkthrough.yaml dayscript/http-interception.yaml
+      # Keep Android’s notification prompt out of the walkthrough and its screenshots.
+      grant-permissions: |
+        android-material: notifications
       launch-env: DAY_NEWS_HTTP_TEST=1 DAY_NEWS_SYNC_TEST=1 DAY_NEWS_SYNC_TEST_LATENCY_MS=1500
       locales: en
       deploy-web: true

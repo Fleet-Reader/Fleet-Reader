@@ -3,33 +3,14 @@
 use crate::res;
 use day::prelude::*;
 use day_piece_settings::{Group, Section, rows};
-#[cfg(not(shared_account_section))]
-mod compat;
-#[cfg(not(shared_account_section))]
-use compat::{AccountFields, account_sections};
-#[cfg(shared_account_section)]
-use day_piece_webdav_settings::{AccountFields, account_sections};
-use day_piece_webdav_settings::{Labels, SectionLabels};
+use day_piece_webdav_settings::{AccountFields, Labels, SectionLabels, account_sections};
 use daynews_core::webdav::{self, Phase};
-
-#[cfg(not(shared_webdav_activity))]
-static SYNC_INTERVAL: day_piece_settings::prelude::Pref<u32> =
-    day_piece_settings::prelude::Pref::new(webdav::INTERVAL_KEY, || {
-        webdav::DEFAULT_INTERVAL_MINUTES
-    });
 
 fn interval_row() -> day_piece_settings::Row {
     let title = res::str::dav_sync_interval();
     let minutes = |value: u32| res::str::dav_sync_interval_minutes(value as f64);
-    #[cfg(shared_webdav_activity)]
-    let row = day_piece_webdav_settings::activity::interval_row(title, minutes);
-    #[cfg(not(shared_webdav_activity))]
-    let row = rows::choice(
-        &SYNC_INTERVAL,
-        title,
-        webdav::INTERVAL_CHOICES.map(|n| (n, minutes(n))),
-    );
-    row.id(day::id!(dav_sync_interval))
+    day_piece_webdav_settings::activity::interval_row(title, minutes)
+        .id(day::id!(dav_sync_interval))
 }
 
 pub fn group() -> Group {

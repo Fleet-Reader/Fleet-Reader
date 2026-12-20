@@ -461,6 +461,12 @@ fn bind_sidebar_scope(section: Signal<Option<String>>, sc: daynews_core::NewsSce
     );
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn dayscript_element_ids_have_unambiguous_owners() {
+    day_core::element_id::registry().expect("valid DayScript element ID catalog");
+}
+
 #[cfg(test)]
 mod navigation_tests {
     use super::*;

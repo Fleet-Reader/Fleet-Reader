@@ -960,9 +960,9 @@ dependencies = [
 
 [[package]]
 name = "day-piece-webdav-settings"
-version = "0.3.4"
+version = "0.3.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0be08b50f3c6a034a8ed9ce198605d48159ac922ee1d42421ebc69ba4924cb4c"
+checksum = "01e178d79a3eb67a76f2dbbec721aa14af4c921babd23cbe9c7349cecfee234c"
 dependencies = [
  "day-app",
  "day-piece-settings",

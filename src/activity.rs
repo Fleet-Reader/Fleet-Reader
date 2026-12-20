@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The device's activity journal, shared by foreground refresh and scheduled work.
 use crate::res;
-// Compatibility with the crates.io lock until the shared viewer is published.
-#[cfg(not(shared_activity_actions))]
+// Builds without WebDAV still expose the local refresh journal.
+#[cfg(not(feature = "experimental-webdav"))]
 mod viewer;
 use day::prelude::*;
-#[cfg(shared_activity_actions)]
+#[cfg(feature = "experimental-webdav")]
 use day_piece_webdav_settings::activity as viewer;
 use daynews_core::activity::{self, Entry};
 

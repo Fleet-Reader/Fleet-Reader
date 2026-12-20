@@ -227,6 +227,23 @@ pub struct Progress {
     pub pending_uploads: u64,
 }
 
+/// Count durable local transactions without fetching the replica or its frontier.
+pub async fn pending_uploads(replica: &Replica) -> Result<u64, DbError> {
+    replica
+        .worker()
+        .read(|db| {
+            db.try_with_connection(|c| {
+                Ok(c.query_one::<(u64,)>(
+                    "SELECT COUNT(*) FROM _day_sync_transactions WHERE local=1 AND published=0",
+                    &[],
+                )?
+                .unwrap_or_default()
+                .0)
+            })
+        })
+        .await
+}
+
 pub async fn progress(replica: &Replica) -> Result<Progress, DbError> {
     replica
         .worker()

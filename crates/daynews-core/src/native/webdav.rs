@@ -3,6 +3,8 @@
 use super::*;
 #[path = "webdav_diagnostics.rs"]
 mod diagnostics;
+#[path = "webdav_progress.rs"]
+mod progress;
 use daynews_db::webdav::{
     self as adapter,
     day_sync::{Identity, Replica, Space},
@@ -11,6 +13,7 @@ use daynews_db::webdav::{
         webdav::{Authentication, Client, Endpoint, Policy, http},
     },
 };
+pub use progress::{Progress, Stage, Warnings};
 use serde::{Deserialize, Serialize};
 use std::{cell::Cell, sync::Arc};
 use zeroize::Zeroizing;
@@ -35,6 +38,8 @@ pub struct Status {
     pub endpoint: String,
     pub username: String,
     pub pending: u64,
+    pub progress: Option<Progress>,
+    pub warnings: Warnings,
     pub last_sync: Option<i64>,
     pub space_id: String,
     pub reqwest: bool,
@@ -76,6 +81,7 @@ thread_local! {
  static REPLICA:RefCell<Option<Replica>>=const{RefCell::new(None)};
  static CLIENT:RefCell<Option<WebDavStore>>=const{RefCell::new(None)};
  static INSTALLED:Cell<bool>=const{Cell::new(false)};
+ static COUNT_SCHEDULED:Cell<bool>=const{Cell::new(false)};
  static MANUAL:Cell<bool>=const{Cell::new(false)};
  static LAST_ATTEMPT:Cell<Option<i64>>=const{Cell::new(None)};
  static FAILURES:Cell<u32>=const{Cell::new(0)};
@@ -98,6 +104,16 @@ fn interval_seconds() -> i64 {
 fn automatic_deadline(last: Option<i64>, backoff: i64, interval: i64) -> i64 {
     last.map_or(0, |last| last.saturating_add(interval))
         .max(backoff)
+}
+
+/// Earliest scheduled pass, respecting both the user's interval and server backoff.
+pub fn next_attempt() -> Option<i64> {
+    let deadline = automatic_deadline(
+        LAST_ATTEMPT.with(Cell::get),
+        BACKOFF.with(Cell::get),
+        interval_seconds(),
+    );
+    (deadline > daynews_time::now_unix() && deadline < i64::MAX).then_some(deadline)
 }
 
 fn automatic_due() -> bool {
@@ -360,6 +376,7 @@ async fn open_worker_inner(path: PathBuf) -> Result<DatabaseWorker, DbError> {
     if config.seed {
         adapter::seed(&replica).await.map_err(|_| failure())?;
     }
+    update_pending(&replica).await;
     let worker = replica.worker();
     REPLICA.with(|r| *r.borrow_mut() = Some(replica));
     CLIENT.with(|r| *r.borrow_mut() = Some(client));
@@ -497,7 +514,8 @@ pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Res
     }
     match result {
         Ok(_) => {
-            crate::activity::record_sync(operation, "completed", "", &metrics);
+            let (outcome, detail) = sync_activity(&result);
+            crate::activity::record_sync(operation, outcome, &detail, &metrics);
             Ok(true)
         }
         Err(error) => {
@@ -647,8 +665,51 @@ pub fn prepare(
         });
     });
 }
+fn sync_activity(result: &Result<day_sync::SyncReport, day_sync::Error>) -> (&'static str, String) {
+    match result {
+        Err(e) => ("error", diagnostics::sync_detail(e)),
+        Ok(report) => {
+            let warnings = Warnings::from_report(report);
+            if warnings == Warnings::default() {
+                ("completed", String::new())
+            } else {
+                (
+                    "warning",
+                    serde_json::to_string(&warnings).unwrap_or_default(),
+                )
+            }
+        }
+    }
+}
+
+async fn update_pending(replica: &Replica) {
+    let count = adapter::pending_uploads(replica).await;
+    status().update(|s| {
+        s.warnings.counts_unavailable = count.is_err();
+        if let Ok(n) = count {
+            s.pending = n;
+        }
+    });
+}
+
 pub fn request_soon() {
-    let _ = start_sync(false);
+    if start_sync(false).is_some()
+        || !REPLICA.with(|r| r.borrow().is_some())
+        || COUNT_SCHEDULED.with(|c| c.replace(true))
+    {
+        return;
+    }
+    // A bulk edit may trigger many requests while the automatic interval is running.
+    day_core::task(async {
+        day_core::sleep(250).await;
+        COUNT_SCHEDULED.with(|c| c.set(false));
+        let replica = REPLICA.with(|r| r.borrow().clone());
+        if let Some(r) = replica
+            && status().get_untracked().phase != Phase::Working
+        {
+            update_pending(&r).await;
+        }
+    });
 }
 pub fn sync_now() {
     let _ = start_sync(true);
@@ -710,12 +771,15 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
     status().update(|s| {
         s.detail = None;
         s.phase = Phase::Working;
+        s.progress = Some(Progress::default());
+        s.warnings = Warnings::default();
     });
     let diagnostic_path = store_dir().join("webdav-diagnostics.json");
     let reqwest = status().get_untracked().reqwest;
     MANUAL.with(|m| m.set(manual));
     let pass = async move {
         let _transport = TRANSPORT.lock().await;
+        update_pending(&r).await;
         if !MANUAL.with(Cell::get) {
             let read_path = diagnostic_path.clone();
             if let Ok(Some(schedule)) =
@@ -725,6 +789,12 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
                 BACKOFF.with(|n| n.set(schedule.retry_at.unwrap_or(0)));
                 if !MANUAL.with(Cell::get) && !automatic_due() {
                     status().update(|s| {
+                        s.progress = None;
+                        s.detail = schedule.detail;
+                        s.warnings = Warnings {
+                            counts_unavailable: s.warnings.counts_unavailable,
+                            ..schedule.warnings
+                        };
                         s.phase = match schedule.retry_at {
                             Some(i64::MAX) => Phase::Attention,
                             Some(_) => Phase::Failed,
@@ -736,6 +806,7 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
                             }
                         };
                     });
+                    IN_FLIGHT.with(|slot| slot.borrow_mut().take());
                     refresh::set_sync_pending(!schedule.complete);
                     return schedule.complete;
                 }
@@ -745,29 +816,18 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
             diagnostics::Journal::begin(diagnostic_path, MANUAL.with(Cell::get), reqwest).await;
         let before = refresh::active_feeds(&r.worker()).await;
         let recording = diagnostics::RecordingStore::new(&c);
-        let result = r.sync(&recording).await;
+        let result = progress::run(&r, &recording).await;
         let metrics = recording.metrics(result.as_ref().ok());
-        let detail = result.as_ref().err().map(diagnostics::sync_detail);
+        let (outcome, detail) = sync_activity(&result);
         let _ = day_async::spawn_blocking(move || {
-            crate::activity::record_sync(
-                "sync",
-                if detail.is_some() {
-                    "error"
-                } else {
-                    "completed"
-                },
-                detail.as_deref().unwrap_or_default(),
-                &metrics,
-            )
+            crate::activity::record_sync("sync", outcome, &detail, &metrics)
         })
         .await;
         let after = refresh::active_feeds(&r.worker()).await;
-        let complete = result.as_ref().is_ok_and(|report| {
-            !report.downloads_deferred
-                && !report.uploads_deferred
-                && report.waiting == 0
-                && report.held == 0
-        });
+        let mut warnings = result
+            .as_ref()
+            .map(Warnings::from_report)
+            .unwrap_or_default();
         let failures = FAILURES.with(|n| {
             let count = if result.is_ok() {
                 0
@@ -779,7 +839,18 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
         });
         let delay = retry_delay(result.as_ref().err(), failures);
         let snapshot = adapter::progress(&r).await;
+        warnings.counts_unavailable = snapshot.is_err();
+        let complete = result.is_ok()
+            && !warnings.incomplete()
+            && snapshot.as_ref().is_ok_and(|v| v.pending_uploads == 0);
+        LAST_ATTEMPT.with(|n| n.set(Some(daynews_time::now_unix())));
+        let next = delay
+            .map(|seconds| daynews_time::now_unix().saturating_add(seconds))
+            .unwrap_or(i64::MAX);
+        BACKOFF.with(|n| n.set(if result.is_ok() { 0 } else { next }));
         status().update(|s| {
+            s.progress = None;
+            s.warnings = warnings;
             s.detail = result.as_ref().err().map(diagnostics::sync_detail);
             if let Ok(v) = &snapshot {
                 s.pending = v.pending_uploads;
@@ -793,11 +864,6 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
                 Phase::Failed
             };
         });
-        LAST_ATTEMPT.with(|n| n.set(Some(daynews_time::now_unix())));
-        let next = delay
-            .map(|seconds| daynews_time::now_unix().saturating_add(seconds))
-            .unwrap_or(i64::MAX);
-        BACKOFF.with(|n| n.set(if result.is_ok() { 0 } else { next }));
         if let Some(journal) = journal {
             journal
                 .finish(

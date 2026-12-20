@@ -57,18 +57,16 @@ fn sections() -> Vec<Section> {
     );
     let mut sections = vec![Section::new().row(rows::custom(move || {
         column((
-            label(move || match status.get().phase {
-                Phase::Disabled => res::str::dav_disabled().format(),
-                Phase::Working => res::str::sync_working().format(),
-                Phase::Ready => res::str::sync_ready().format(),
-                Phase::Restart => res::str::dav_restart().format(),
-                Phase::Failed => res::str::dav_failed().format(),
-                Phase::Attention => res::str::dav_attention().format(),
-                Phase::ReadOnly => res::str::dav_read_only().format(),
-                Phase::Paused => res::str::dav_paused().format(),
-                Phase::DisconnectRestart => res::str::dav_disconnect_restart().format(),
-            })
-            .id(day::id!(dav_status)),
+            label(move || status.with(crate::library_sync::title)).id(day::id!(dav_status)),
+            when(
+                move || status.with(|s| !crate::library_sync::details(s).is_empty()),
+                move || {
+                    label(move || status.with(crate::library_sync::details))
+                        .font(Font::Caption)
+                        .grow(Dimension::Width)
+                        .id(day::id!(dav_progress))
+                },
+            ),
             day_piece_webdav_settings::failure_details(res::str::dav_more_info(), move || {
                 let s = status.get();
                 if !matches!(s.phase, Phase::Failed | Phase::Attention) {
@@ -195,9 +193,17 @@ fn advanced(space_id: Signal<String>, reqwest: Signal<bool>) -> impl Piece {
                     .action(move || webdav::pause(status.get_untracked().phase != Phase::Paused))
                     .id(day::id!(dav_pause))
                     .grow(Dimension::Width),
-                    label(move || res::str::sync_pending(status.get().pending as f64).format())
-                        .font(Font::Footnote)
-                        .id(day::id!(dav_pending)),
+                    label(move || {
+                        status.with(|s| {
+                            if s.warnings.counts_unavailable {
+                                res::str::dav_counts_unavailable().format()
+                            } else {
+                                res::str::dav_queued(s.pending as f64).format()
+                            }
+                        })
+                    })
+                    .font(Font::Footnote)
+                    .id(day::id!(dav_pending)),
                     button(res::str::dav_disconnect())
                         .bordered()
                         .enabled(move || !busy())

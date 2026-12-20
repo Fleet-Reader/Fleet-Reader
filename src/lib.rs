@@ -20,6 +20,8 @@ mod feed_icons;
 mod feed_list;
 mod format;
 mod http_fixtures;
+#[cfg(all(feature = "experimental-webdav", not(target_arch = "wasm32")))]
+mod library_sync;
 mod load_diagnostics;
 mod menus;
 #[cfg(any(target_os = "ios", target_os = "android"))]
@@ -129,14 +131,6 @@ pub fn root() -> impl Piece {
                 }
                 StatusMessage::RefreshedFeeds(total, failed) => {
                     res::str::status_feeds_refreshed(res::str::StatusFeedsRefreshed {
-                        done: (total - failed) as i64,
-                        failed: failed as i64,
-                        total: total as i64,
-                    })
-                    .format()
-                }
-                StatusMessage::RefreshedFeedsPendingSync(total, failed) => {
-                    res::str::status_feeds_sync_pending(res::str::StatusFeedsSyncPending {
                         done: (total - failed) as i64,
                         failed: failed as i64,
                         total: total as i64,

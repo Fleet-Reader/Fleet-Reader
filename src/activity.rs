@@ -47,7 +47,7 @@ fn page(sheet: Option<Signal<bool>>) -> impl Piece {
                         id: e.id,
                         level: match e.outcome.as_str() {
                             "error" => viewer::Level::Error,
-                            "expired" => viewer::Level::Warning,
+                            "expired" | "warning" => viewer::Level::Warning,
                             "completed" | "updated" => viewer::Level::Success,
                             _ => viewer::Level::Info,
                         },
@@ -96,6 +96,12 @@ fn detail(entry: &Entry) -> String {
         }
     }
     if !entry.detail.is_empty() {
+        #[cfg(feature = "experimental-webdav")]
+        lines.push(crate::library_sync::activity_detail(
+            &entry.outcome,
+            &entry.detail,
+        ));
+        #[cfg(not(feature = "experimental-webdav"))]
         lines.push(entry.detail.clone());
     }
     lines.join("\n")
@@ -119,6 +125,7 @@ fn headline(entry: &Entry) -> String {
         "updated" => res::str::activity_updated(),
         "unchanged" => res::str::activity_unchanged(),
         "expired" => res::str::activity_expired(),
+        "warning" => res::str::activity_warning(),
         "error" => res::str::activity_error(),
         _ => res::str::activity_other(),
     }

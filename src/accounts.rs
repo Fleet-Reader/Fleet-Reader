@@ -166,12 +166,22 @@ pub fn sync_status_footer(id: day::ElementId) -> impl Piece {
     when(
         || {
             let status = daynews_core::sync_status().get();
-            crate::settings::SHOW_SYNC_STATUS.get() && status.busy && status.progress.is_some()
+            crate::settings::SHOW_SYNC_STATUS.get()
+                && ((status.busy && status.progress.is_some())
+                    || crate::toolbar::library_text().is_some())
         },
         move || {
             column((
                 divider(),
                 sync_progress().padding(Insets::symmetric(12.0, 4.0)),
+                when(
+                    || crate::toolbar::library_text().is_some(),
+                    || {
+                        label(|| crate::toolbar::library_text().unwrap_or_default())
+                            .font(Font::Caption)
+                            .padding(Insets::symmetric(12.0, 4.0))
+                    },
+                ),
             ))
             .id(id.clone())
             .background(theme::BG_ALT)
@@ -277,20 +287,24 @@ pub fn sync_progress() -> impl Piece {
 }
 /// How long the running sync has taken, and how much longer it should.
 pub(crate) fn progress_timing(s: &daynews_core::SyncStatus) -> String {
-    let duration = |seconds: u64| {
-        res::str::sync_progress_duration(res::str::SyncProgressDuration {
-            minutes: (seconds / 60) as f64,
-            seconds: (seconds % 60) as f64,
-        })
-        .format()
-    };
-    match s.remaining_seconds {
+    timing(s.elapsed_seconds, s.remaining_seconds)
+}
+pub(crate) fn duration(seconds: u64) -> String {
+    res::str::sync_progress_duration(res::str::SyncProgressDuration {
+        minutes: (seconds / 60) as f64,
+        seconds: (seconds % 60) as f64,
+    })
+    .format()
+}
+
+pub(crate) fn timing(elapsed: u64, remaining: Option<u64>) -> String {
+    match remaining {
         Some(seconds) => res::str::sync_progress_eta(res::str::SyncProgressEta {
-            elapsed: duration(s.elapsed_seconds),
+            elapsed: duration(elapsed),
             remaining: duration(seconds),
         })
         .format(),
-        None => res::str::sync_progress_estimating(duration(s.elapsed_seconds)).format(),
+        None => res::str::sync_progress_estimating(duration(elapsed)).format(),
     }
 }
 

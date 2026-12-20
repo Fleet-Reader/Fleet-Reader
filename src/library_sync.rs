@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Format the same live observations for the status bar, settings and journal.
+use crate::res;
+use daynews_core::webdav::{self, Phase, Progress, Stage, Status, Warnings};
+
+fn pair(first: String, second: String) -> String {
+    res::str::activity_pair(res::str::ActivityPair { first, second }).format()
+}
+
+fn stage(p: Progress) -> String {
+    match p.stage {
+        Stage::Preparing => res::str::dav_preparing(),
+        Stage::Listing => res::str::dav_listing(),
+        Stage::Folder => res::str::dav_folder(),
+        Stage::Membership => res::str::dav_membership(),
+        Stage::Snapshots => res::str::dav_snapshots(),
+        Stage::History => res::str::dav_history(),
+        Stage::Downloading => res::str::dav_downloading(),
+        Stage::Applying => res::str::dav_applying(),
+        Stage::Reconciling => res::str::dav_reconciling(),
+        Stage::Uploading => res::str::dav_uploading(),
+        Stage::Publishing => res::str::dav_publishing(),
+        Stage::Cleanup => res::str::dav_cleanup(),
+        Stage::Finalizing => res::str::dav_finalizing(),
+        Stage::Reading => res::str::dav_reading(),
+        Stage::Writing => res::str::dav_writing(),
+    }
+    .format()
+}
+
+fn queued(s: &Status) -> Option<String> {
+    (s.pending > 0 && !s.warnings.counts_unavailable)
+        .then(|| res::str::dav_queued(s.pending as f64).format())
+}
+
+fn reason(detail: &str) -> String {
+    let has = |code| detail.split(" · ").any(|s| s == code);
+    if has("store.unauthorized") || has("HTTP 401") {
+        res::str::dav_auth_error()
+    } else if has("store.forbidden") || has("HTTP 403") {
+        res::str::dav_access_error()
+    } else if has("store.insufficient_storage") || has("HTTP 507") {
+        res::str::dav_quota_error()
+    } else if has("HTTP 429") {
+        res::str::dav_rate_error()
+    } else if has("timeout") {
+        res::str::dav_timeout_error()
+    } else if has("dns") {
+        res::str::dav_dns_error()
+    } else if has("tls") {
+        res::str::dav_tls_error()
+    } else if has("sync.wrong_space") || has("sync.endpoint_changed") {
+        res::str::dav_space_error()
+    } else if has("sync.integrity")
+        || has("sync.remote_objects_rejected")
+        || has("sync.invalid_wire")
+        || has("sync.fork")
+    {
+        res::str::dav_integrity_error()
+    } else if has("sync.remote_history_missing") || has("store.incomplete_listing") {
+        res::str::dav_missing_error()
+    } else if has("sync.database") {
+        res::str::dav_database_error()
+    } else if has("sync.unsupported_format") {
+        res::str::dav_version_error()
+    } else if has("connect") || has("store.unavailable") {
+        res::str::dav_connect_error()
+    } else {
+        res::str::dav_sync_error()
+    }
+    .format()
+}
+
+fn warnings(w: &Warnings) -> Vec<String> {
+    let mut lines = Vec::new();
+    if w.interrupted {
+        lines.push(res::str::dav_interrupted().format());
+    }
+    if w.held > 0 {
+        lines.push(
+            res::str::dav_held(res::str::DavHeld {
+                count: w.held as f64,
+                revision: w.required_revision as f64,
+            })
+            .format(),
+        );
+    }
+    // Held objects and unapplied transactions are independent.
+    if w.waiting > 0 {
+        lines.push(res::str::dav_waiting(w.waiting as f64).format());
+    }
+    if w.uploads_deferred {
+        lines.push(res::str::dav_uploads_deferred().format());
+    }
+    if w.downloads_deferred {
+        lines.push(res::str::dav_downloads_deferred().format());
+    }
+    if w.counts_unavailable {
+        lines.push(res::str::dav_counts_unavailable().format());
+    }
+    if w.compaction_capacity_limited {
+        lines.push(res::str::dav_capacity().format());
+    }
+    if w.pending_deletions > 0 {
+        lines.push(res::str::dav_deletions(w.pending_deletions as f64).format());
+    }
+    if w.repaired_history {
+        lines.push(res::str::dav_repaired().format());
+    }
+    lines
+}
+
+pub fn activity_detail(outcome: &str, detail: &str) -> String {
+    if outcome == "warning"
+        && let Ok(w) = serde_json::from_str::<Warnings>(detail)
+    {
+        return warnings(&w).join("\n");
+    }
+    if outcome == "error" && detail.starts_with("sync.") {
+        return format!("{}\n{detail}", reason(detail));
+    }
+    detail.to_owned()
+}
+
+fn retry(s: &Status) -> Option<String> {
+    match s.phase {
+        Phase::Attention => Some(res::str::dav_manual_retry().format()),
+        Phase::Ready | Phase::Failed => webdav::next_attempt()
+            .map(|at| res::str::dav_next(crate::format::local_time(at) as f64).format()),
+        _ => None,
+    }
+}
+
+/// On phones the center of the bottom toolbar only has room for two short lines.
+pub fn compact(p: Progress) -> String {
+    let time = match p.remaining {
+        Some(seconds) => res::str::dav_short_eta(crate::accounts::duration(seconds)).format(),
+        None => crate::accounts::duration(p.elapsed),
+    };
+    let counts = match p.total {
+        Some(n) => pair(
+            res::str::dav_left(n.saturating_sub(p.completed) as f64).format(),
+            time,
+        ),
+        None => pair(res::str::dav_operations(p.operations as f64).format(), time),
+    };
+    format!("{}\n{counts}", stage(p))
+}
+
+pub fn summary(s: &Status) -> Option<String> {
+    if let Some(p) = s.progress {
+        let mut text = stage(p);
+        if let Some(total) = p.total {
+            text = pair(
+                text,
+                res::str::dav_left(total.saturating_sub(p.completed) as f64).format(),
+            );
+        }
+        if p.total.is_none() && p.operations > 0 {
+            text = pair(text, res::str::dav_operations(p.operations as f64).format());
+        }
+        if (p.stage != Stage::Uploading || p.total.is_none())
+            && let Some(count) = queued(s)
+        {
+            text = pair(text, count);
+        }
+        let time = match p.remaining {
+            Some(seconds) => res::str::dav_eta(crate::accounts::duration(seconds)).format(),
+            None => res::str::dav_elapsed(crate::accounts::duration(p.elapsed)).format(),
+        };
+        return Some(pair(text, time));
+    }
+    let mut text = match s.phase {
+        Phase::Ready => warnings(&s.warnings).into_iter().next(),
+        Phase::Failed | Phase::Attention => Some(reason(s.detail.as_deref().unwrap_or_default())),
+        Phase::Paused => Some(res::str::dav_pause_status().format()),
+        Phase::ReadOnly => return Some(res::str::dav_read_only().format()),
+        _ => return None,
+    };
+    if let Some(count) = queued(s) {
+        text = Some(match text {
+            Some(line) => pair(line, count),
+            None => count,
+        });
+    }
+    text.map(|line| match retry(s) {
+        Some(next) => pair(line, next),
+        None => line,
+    })
+}
+
+pub fn details(s: &Status) -> String {
+    let mut lines = Vec::new();
+    if let Some(p) = s.progress {
+        if let Some(total) = p.total {
+            lines.push(
+                res::str::dav_completed(res::str::DavCompleted {
+                    done: p.completed as f64,
+                    total: total as f64,
+                    left: total.saturating_sub(p.completed) as f64,
+                })
+                .format(),
+            );
+        }
+        lines.push(if p.total.is_some_and(|total| total > p.completed) {
+            crate::accounts::timing(p.elapsed, p.remaining)
+        } else {
+            res::str::dav_elapsed(crate::accounts::duration(p.elapsed)).format()
+        });
+        lines.push(
+            res::str::dav_transferred(res::str::DavTransferred {
+                operations: p.operations as f64,
+                sent: p.sent as f64,
+                received: p.received as f64,
+            })
+            .format(),
+        );
+    } else if matches!(s.phase, Phase::Failed | Phase::Attention) {
+        lines.push(reason(s.detail.as_deref().unwrap_or_default()));
+    }
+    if !s
+        .progress
+        .is_some_and(|p| p.stage == Stage::Uploading && p.total.is_some())
+    {
+        lines.extend(queued(s));
+    }
+    lines.extend(warnings(&s.warnings));
+    if !lines.is_empty() {
+        lines.extend(retry(s));
+    }
+    lines.join("\n")
+}
+
+pub fn title(s: &Status) -> String {
+    if let Some(p) = s.progress {
+        return stage(p);
+    }
+    match s.phase {
+        Phase::Disabled => res::str::dav_disabled(),
+        Phase::Working => res::str::sync_working(),
+        Phase::Ready
+            if s.pending > 0 || s.warnings.incomplete() || s.warnings.counts_unavailable =>
+        {
+            res::str::dav_incomplete()
+        }
+        Phase::Ready => res::str::sync_ready(),
+        Phase::Restart => res::str::dav_restart(),
+        Phase::Failed => res::str::dav_failed(),
+        Phase::Attention => res::str::dav_attention(),
+        Phase::ReadOnly => res::str::dav_read_only(),
+        Phase::Paused => res::str::dav_paused(),
+        Phase::DisconnectRestart => res::str::dav_disconnect_restart(),
+    }
+    .format()
+}

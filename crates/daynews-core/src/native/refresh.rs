@@ -163,7 +163,7 @@ async fn run(selection: Selection, manual: bool) -> Result<(), DbError> {
     {
         return Ok(());
     }
-    let (synced, feeds) = prepare(&worker, selection, async {
+    let (_, feeds) = prepare(&worker, selection, async {
         match selection {
             #[cfg(feature = "experimental-webdav")]
             Selection::Received => true,
@@ -172,11 +172,10 @@ async fn run(selection: Selection, manual: bool) -> Result<(), DbError> {
     })
     .await?;
     let (done, failed) = fetch_batches(&worker, feeds, refresh_one).await?;
-    state().status.set(status(if synced {
-        StatusMessage::RefreshedFeeds(done, failed)
-    } else {
-        StatusMessage::RefreshedFeedsPendingSync(done, failed)
-    }));
+    // The sync can finish while feeds are loading. Its status is tracked independently.
+    state()
+        .status
+        .set(status(StatusMessage::RefreshedFeeds(done, failed)));
     Ok(())
 }
 

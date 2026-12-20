@@ -7,7 +7,7 @@ license = "GPL-2.0-or-later"
 [features]
 # Optional legacy provider; existing account data remains intact when disabled.
 feedbin = ["dep:daynews-credentials"]
-experimental-webdav = ["daynews-db/experimental-webdav", "dep:daynews-credentials", "dep:serde", "dep:serde_json", "dep:zeroize"]
+experimental-webdav = ["dep:day-sync", "daynews-db/experimental-webdav", "dep:daynews-credentials", "dep:serde", "dep:serde_json", "dep:zeroize"]
 
 [dependencies]
 zeroize = { version = "1.9", features = ["serde"], optional = true }
@@ -40,6 +40,7 @@ day-part-preferences = "0.*"
 day-spec = "0.*"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+day-sync = { version = "0.*", optional = true }
 rusqlite = { version = "0.40", features = ["bundled"] }
 futures-lite = "2"
 

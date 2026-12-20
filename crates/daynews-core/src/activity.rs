@@ -94,7 +94,7 @@ pub fn recent(errors_only: bool) -> rusqlite::Result<Vec<Entry>> {
     let mut statement = db.prepare(
         "SELECT time,operation,source,outcome,detail,id,elapsed_ms,sent_bytes,received_bytes,uploaded,downloaded
         FROM activity LEFT JOIN sync_metrics ON activity_id=id
-        WHERE NOT ? OR outcome IN ('error','expired') ORDER BY id DESC LIMIT 1000",
+        WHERE NOT ? OR outcome IN ('error','expired','warning') ORDER BY id DESC LIMIT 1000",
     )?;
     statement
         .query_map([errors_only], |row| {

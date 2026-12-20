@@ -19,6 +19,7 @@ const MAX_BYTES: u64 = 512 * 1024;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Failure {
     code: String,
+    rejected: Option<usize>,
     database_kind: Option<String>,
     store: Option<String>,
     dav: Option<String>,
@@ -34,6 +35,10 @@ impl Failure {
         } else {
             Self {
                 code: error.to_string(),
+                rejected: match error {
+                    sync::Error::RemoteObjectsRejected { count } => Some(*count),
+                    _ => None,
+                },
                 database_kind: match error {
                     sync::Error::Database(error) => Some(format!("{:?}", error.kind)),
                     _ => None,
@@ -103,16 +108,37 @@ impl Failure {
     }
 }
 
-pub(super) fn sync_detail(error: &sync::Error) -> String {
-    let detail = Failure::sync(error);
-    if let Some(status) = detail.http_status {
-        return format!("{} · HTTP {status}", detail.code);
+impl Failure {
+    // Only stable diagnostic codes, never the underlying URL, body or OS error.
+    fn detail(&self) -> String {
+        let mut parts = vec![self.code.clone()];
+        parts.extend(
+            [
+                &self.store,
+                &self.dav,
+                &self.transport,
+                &self.database_kind,
+                &self.write_outcome,
+            ]
+            .into_iter()
+            .flatten()
+            .cloned(),
+        );
+        if let Some(status) = self.http_status {
+            parts.push(format!("HTTP {status}"));
+        }
+        if let Some(seconds) = self.retry_after_seconds {
+            parts.push(format!("Retry-After: {seconds}"));
+        }
+        if let Some(count) = self.rejected {
+            parts.push(format!("rejected={count}"));
+        }
+        parts.join(" · ")
     }
-    detail
-        .transport
-        .or(detail.dav)
-        .or(detail.store)
-        .unwrap_or(detail.code)
+}
+
+pub(super) fn sync_detail(error: &sync::Error) -> String {
+    Failure::sync(error).detail()
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -135,6 +161,7 @@ struct Trace {
 pub(super) struct RecordingStore<'a> {
     inner: &'a dyn Store,
     trace: Mutex<Trace>,
+    tracker: std::sync::Arc<Mutex<super::progress::Tracker>>,
     started: Instant,
 }
 fn milliseconds(start: Instant) -> u64 {
@@ -145,8 +172,34 @@ impl<'a> RecordingStore<'a> {
         Self {
             inner,
             trace: Mutex::new(Trace::default()),
+            tracker: std::sync::Arc::new(Mutex::new(super::progress::Tracker::new())),
             started: Instant::now(),
         }
+    }
+    #[cfg(sync_progress_api)]
+    pub(super) fn observer(&self) -> impl Fn(sync::SyncProgress) + Send + Sync + 'static + use<> {
+        let tracker = self.tracker.clone();
+        move |event| {
+            tracker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .observe(event)
+        }
+    }
+    pub(super) fn progress(&self) -> super::Progress {
+        let mut value = self
+            .tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sample(Instant::now(), self.started.elapsed());
+        let trace = self
+            .trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        value.operations = trace.counts.values().sum();
+        value.sent = trace.sent_bytes;
+        value.received = trace.received_bytes;
+        value
     }
     pub(super) fn metrics(
         &self,
@@ -171,6 +224,10 @@ impl<'a> RecordingStore<'a> {
         bytes: impl FnOnce(&T) -> (usize, usize),
     ) -> Result<T, StoreError> {
         let start = Instant::now();
+        self.tracker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .operation(method);
         let result = work.await;
         let mut trace = self
             .trace
@@ -280,6 +337,8 @@ pub(super) struct Schedule {
     pub last: i64,
     pub retry_at: Option<i64>,
     pub complete: bool,
+    pub warnings: super::Warnings,
+    pub detail: Option<String>,
 }
 pub(super) fn last_attempt(path: &std::path::Path) -> Option<Schedule> {
     let file = std::fs::File::open(path).ok()?;
@@ -306,7 +365,15 @@ pub(super) fn last_attempt(path: &std::path::Path) -> Option<Schedule> {
                 && r["waiting"] == 0
                 && r["held"] == 0
         });
+    let mut warnings: super::Warnings = last
+        .report
+        .as_ref()
+        .and_then(|report| serde_json::from_value(report.clone()).ok())
+        .unwrap_or_default();
+    warnings.interrupted = last.finished_at.is_none();
     Some(Schedule {
+        warnings,
+        detail: previous.and_then(|a| a.error.as_ref()).map(Failure::detail),
         last: last.finished_at.unwrap_or(last.started_at),
         retry_at,
         complete,
@@ -481,6 +548,8 @@ mod tests {
         );
         let encoded = serde_json::to_string(&Failure::store(&error)).unwrap();
         assert!(encoded.contains("MayHaveApplied") && encoded.contains("\"io\""));
+        let detail = Failure::store(&error).detail();
+        assert!(!detail.contains("synthetic-secret") && !detail.contains("private.invalid"));
         assert!(!encoded.contains("synthetic-secret") && !encoded.contains("private.invalid"));
         let error = StoreError::with_source(
             sync::StoreErrorKind::Unavailable,
@@ -494,6 +563,13 @@ mod tests {
         let failure = Failure::store(&error);
         assert_eq!(failure.http_status, Some(429));
         assert_eq!(failure.retry_after_seconds, Some(120));
+        let detail = failure.detail();
+        assert!(detail.contains("HTTP 429") && detail.contains("Retry-After: 120"));
+        assert!(detail.contains("NotSent") && detail.contains("store.unavailable"));
+        assert_eq!(
+            sync_detail(&sync::Error::RemoteObjectsRejected { count: 3 }),
+            "sync.remote_objects_rejected · rejected=3"
+        );
     }
     #[test]
     fn bounded_history_survives_restart_and_keeps_last_failure() {
@@ -506,7 +582,10 @@ mod tests {
                 .unwrap()
                 .finish(&Err(sync::Error::Integrity), None, None, &store)
                 .await;
-            assert_eq!(last_attempt(&path).unwrap().retry_at, Some(i64::MAX));
+            let schedule = last_attempt(&path).unwrap();
+            assert_eq!(schedule.retry_at, Some(i64::MAX));
+            assert_eq!(schedule.detail.as_deref(), Some("sync.integrity"));
+            assert!(!schedule.warnings.interrupted);
             Journal::account_changed(path.clone()).await;
             assert!(last_attempt(&path).is_none());
             for _ in 0..ATTEMPTS + 3 {
@@ -519,7 +598,9 @@ mod tests {
             assert!(persisted.complete);
             assert!(persisted.retry_at.is_none());
             drop(Journal::start(path.clone(), true, true).unwrap());
-            assert!(!last_attempt(&path).unwrap().complete);
+            let unfinished = last_attempt(&path).unwrap();
+            assert!(!unfinished.complete);
+            assert!(unfinished.warnings.interrupted);
             let reopened = Journal::start(path.clone(), true, false).unwrap();
             assert_eq!(reopened.history.attempts.len(), ATTEMPTS);
             assert_eq!(

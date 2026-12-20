@@ -1392,6 +1392,7 @@ dependencies = [
  "day-process",
  "day-reactive",
  "day-spec",
+ "day-sync",
  "daynews-credentials",
  "daynews-db",
  "daynews-feed",

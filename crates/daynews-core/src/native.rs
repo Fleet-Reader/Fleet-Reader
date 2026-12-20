@@ -377,7 +377,6 @@ fn wire_scene(sc: NewsScene) {
 pub enum StatusMessage {
     RefreshedFeed(String, bool),
     RefreshedFeeds(usize, usize),
-    RefreshedFeedsPendingSync(usize, usize),
     Imported(usize, usize),
     ExportTitle,
 }

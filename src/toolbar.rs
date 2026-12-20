@@ -245,8 +245,10 @@ pub fn status_bar() -> impl Piece {
         || {
             let st = daynews_core::state();
             let muted = theme::TEXT_MUTED;
-            let refreshing = move || !sync_busy() && st.refresh_progress.get().is_some();
-            let idle = move || !sync_busy() && st.refresh_progress.get().is_none();
+            let refreshing =
+                move || !sync_busy() && !library_busy() && st.refresh_progress.get().is_some();
+            let idle =
+                move || !sync_busy() && !library_busy() && st.refresh_progress.get().is_none();
             column((
                 divider(),
                 // One line of text on the leading side, and the progress and its controls on the
@@ -268,14 +270,34 @@ pub fn status_bar() -> impl Piece {
                         .id(day::id!(status_bar_summary))
                     })
                     .otherwise(move || {
-                        label(move || sync_activity().or_else(refresh_text).unwrap_or_default())
-                            .font(Font::Caption)
-                            .single_line()
-                            .color(muted)
-                            .id(day::id!(status_bar_activity))
+                        label(move || {
+                            if library_busy() && !sync_busy() {
+                                library_text().unwrap_or_default()
+                            } else {
+                                sync_activity().or_else(refresh_text).unwrap_or_default()
+                            }
+                        })
+                        .font(Font::Caption)
+                        .single_line()
+                        .color(muted)
+                        .id(day::id!(status_bar_activity))
                     }),
                     spacer().grow(Dimension::Width),
                     when(sync_busy, sync_controls),
+                    when(
+                        || library_busy() && !sync_busy(),
+                        || {
+                            when(
+                                || library_fraction().is_some(),
+                                || {
+                                    progress(|| library_fraction().unwrap_or_default())
+                                        .width(PROGRESS_WIDTH)
+                                        .id(day::id!(dav_status_bar_progress))
+                                },
+                            )
+                            .otherwise(|| spinner().frame(14.0, 14.0))
+                        },
+                    ),
                     when(refreshing, move || {
                         progress(move || {
                             st.refresh_progress
@@ -287,7 +309,7 @@ pub fn status_bar() -> impl Piece {
                     }),
                     when(idle, move || {
                         label(move || {
-                            pending_sync_text()
+                            library_text()
                                 .or_else(|| {
                                     last_updated()
                                         .map(|at| crate::format::updated_status(at, clock().get()))
@@ -362,12 +384,40 @@ fn sync_busy() -> bool {
     false
 }
 
-fn pending_sync_text() -> Option<String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    if daynews_core::refresh_sync_pending() {
-        return Some(res::str::library_sync_pending().format());
+pub(crate) fn library_text() -> Option<String> {
+    #[cfg(all(feature = "experimental-webdav", not(target_arch = "wasm32")))]
+    {
+        daynews_core::webdav::status().with(crate::library_sync::summary)
     }
-    None
+    #[cfg(not(all(feature = "experimental-webdav", not(target_arch = "wasm32"))))]
+    {
+        None
+    }
+}
+
+fn library_busy() -> bool {
+    #[cfg(all(feature = "experimental-webdav", not(target_arch = "wasm32")))]
+    {
+        daynews_core::webdav::status().with(|s| s.progress.is_some())
+    }
+    #[cfg(not(all(feature = "experimental-webdav", not(target_arch = "wasm32"))))]
+    {
+        false
+    }
+}
+
+fn library_fraction() -> Option<f64> {
+    #[cfg(all(feature = "experimental-webdav", not(target_arch = "wasm32")))]
+    {
+        daynews_core::webdav::status().with(|s| {
+            let p = s.progress?;
+            Some(p.completed as f64 / p.total?.max(1) as f64)
+        })
+    }
+    #[cfg(not(all(feature = "experimental-webdav", not(target_arch = "wasm32"))))]
+    {
+        None
+    }
 }
 
 fn refresh_text() -> Option<String> {
@@ -444,6 +494,12 @@ fn bottom_bar(list_showing: bool) -> Vec<ToolbarEntry> {
 /// progress) or when the library was last brought up to date, then what is unread, in the
 /// list when one is showing and in every feed otherwise.
 fn status(list_showing: bool, now: i64) -> String {
+    #[cfg(all(feature = "experimental-webdav", not(target_arch = "wasm32")))]
+    if !sync_busy()
+        && let Some(p) = daynews_core::webdav::status().with(|s| s.progress)
+    {
+        return crate::library_sync::compact(p);
+    }
     let st = daynews_core::state();
     let unread = if list_showing {
         daynews_core::scene().scope_unread.get() as i64
@@ -453,7 +509,7 @@ fn status(list_showing: bool, now: i64) -> String {
     let unread = res::str::unread_count(unread as f64).format();
     let first = sync_activity()
         .or_else(refresh_text)
-        .or_else(pending_sync_text)
+        .or_else(library_text)
         .or_else(|| last_updated().map(|at| crate::format::updated_status(at, now)));
     match first {
         Some(first) => format!("{first}\n{unread}"),
@@ -475,7 +531,10 @@ fn sync_activity() -> Option<String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn last_sync() -> Option<i64> {
-    daynews_core::sync_status().get().last_sync
+    let last = daynews_core::sync_status().get().last_sync;
+    #[cfg(feature = "experimental-webdav")]
+    let last = last.max(daynews_core::webdav::status().with(|s| s.last_sync));
+    last
 }
 #[cfg(target_arch = "wasm32")]
 fn last_sync() -> Option<i64> {

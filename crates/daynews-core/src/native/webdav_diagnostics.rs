@@ -40,7 +40,7 @@ impl Failure {
                     _ => None,
                 },
                 database_kind: match error {
-                    sync::Error::Database(error) => Some(format!("{:?}", error.kind)),
+                    sync::Error::Database(error) => Some(crate::activity::database_detail(error)),
                     _ => None,
                 },
                 ..Self::default()
@@ -201,6 +201,34 @@ impl<'a> RecordingStore<'a> {
         value.received = trace.received_bytes;
         value
     }
+    /// Include only operation types and timings. Object paths and HTTP bodies
+    /// may contain private data, even for failures.
+    pub(super) fn failure_detail(&self, error: &sync::Error) -> String {
+        let mut detail = sync_detail(error);
+        let trace = self
+            .trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(op) = trace.recent.back().filter(|op| op.error.is_some()) {
+            let method = match op.method.as_str() {
+                "get" => "GET",
+                "list" => "PROPFIND",
+                "put" | "create" => "PUT",
+                "delete" => "DELETE",
+                "ensure_directory" => "MKCOL",
+                _ => "DAV",
+            };
+            use std::fmt::Write as _;
+            let _ = write!(
+                detail,
+                " · {method} · operation_ms={} · operations={}",
+                op.elapsed_ms,
+                trace.counts.values().sum::<u64>()
+            );
+        }
+        detail
+    }
+
     pub(super) fn metrics(
         &self,
         report: Option<&sync::SyncReport>,

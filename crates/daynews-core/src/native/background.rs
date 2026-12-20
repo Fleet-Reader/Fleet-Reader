@@ -87,7 +87,12 @@ pub fn background_refresh(
             BackgroundResult::Completed
         }
         Ok(Some(Err(e))) | Err(e) => {
-            crate::activity::record("background", "", "error", &format!("db.{:?}", e.kind));
+            crate::activity::record(
+                "background",
+                "",
+                "error",
+                &crate::activity::database_detail(&e),
+            );
             BackgroundResult::Retry
         }
         Ok(None) => {
@@ -216,7 +221,12 @@ async fn fetch(
     .await;
     let (outcome, detail) = fetch_outcome(&result);
     if let Err(error) = apply_update(worker, id, url, result).await {
-        crate::activity::record("background_fetch", &title, "error", "db.write");
+        crate::activity::record(
+            "background_fetch",
+            &title,
+            "error",
+            &crate::activity::database_detail(&error),
+        );
         return Err(error);
     }
     crate::activity::record("background_fetch", &title, outcome, &detail);

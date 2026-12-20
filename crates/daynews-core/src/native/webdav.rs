@@ -79,7 +79,6 @@ struct Secret {
 thread_local! {
  static STATUS:Signal<Status>=Signal::new_in(day_reactive::Scope::root(),Status::default());
  static REPLICA:RefCell<Option<Replica>>=const{RefCell::new(None)};
- static CLIENT:RefCell<Option<WebDavStore>>=const{RefCell::new(None)};
  static INSTALLED:Cell<bool>=const{Cell::new(false)};
  static COUNT_SCHEDULED:Cell<bool>=const{Cell::new(false)};
  static MANUAL:Cell<bool>=const{Cell::new(false)};
@@ -130,11 +129,12 @@ pub fn status() -> Signal<Status> {
 fn config_path() -> PathBuf {
     store_dir().join("experimental-webdav.json")
 }
+fn read_config() -> Result<Config, DbError> {
+    let bytes = std::fs::read(config_path()).map_err(|_| DbError::driver("config.unavailable"))?;
+    serde_json::from_slice(&bytes).map_err(|_| DbError::driver("config.invalid"))
+}
 fn key() -> Result<String, DbError> {
-    let config: Config =
-        serde_json::from_slice(&std::fs::read(config_path()).map_err(|_| failure())?)
-            .map_err(|_| failure())?;
-    Ok(config.key(&store_dir()))
+    Ok(read_config()?.key(&store_dir()))
 }
 fn failure() -> DbError {
     DbError::driver("news.webdav.setup_or_sync_failed")
@@ -190,18 +190,40 @@ async fn check_setup(client: &WebDavStore, create: bool) -> Result<(), DbError> 
             failure()
         })
 }
-async fn secret() -> Result<Secret, DbError> {
-    load_secret(key()?).await
+// Local writes depend on a validated replica and its journal, never server credentials.
+// An iOS background launch may be unable to read Keychain until a later unlock.
+async fn sync_client(config: Config, replica: &Replica) -> Result<WebDavStore, DbError> {
+    let id = config
+        .identity
+        .as_ref()
+        .ok_or_else(|| DbError::driver("sync.identity"))?;
+    if id.actor() != replica.actor() || id.space() != replica.space() {
+        return Err(DbError::driver("sync.wrong_space"));
+    }
+    let secret = load_secret(config.key(&store_dir())).await?;
+    make_client(
+        &config.endpoint,
+        config.username,
+        secret.password.to_string(),
+        config.reqwest,
+        Policy::default(),
+    )
+    .map_err(|_| DbError::driver("config.invalid"))
 }
+
 async fn load_secret(key: String) -> Result<Secret, DbError> {
     #[cfg(any(target_os = "android", target_env = "ohos"))]
     let result = daynews_credentials::load(&key).await;
     #[cfg(not(any(target_os = "android", target_env = "ohos")))]
     let result = day_async::spawn_blocking(move || daynews_credentials::load(&key))
         .await
-        .map_err(|_| failure())?;
-    let encoded = Zeroizing::new(result.map_err(|_| failure())?.ok_or_else(failure)?);
-    serde_json::from_str(&encoded).map_err(|_| failure())
+        .map_err(|_| DbError::driver("credential.unavailable"))?;
+    let encoded = Zeroizing::new(
+        result
+            .map_err(|_| DbError::driver("credential.unavailable"))?
+            .ok_or_else(|| DbError::driver("credential.missing"))?,
+    );
+    serde_json::from_str(&encoded).map_err(|_| DbError::driver("credential.invalid"))
 }
 /// Invoked by the shared secure field only when displaying or reusing this saved account.
 /// Android and Harmony finish this local key-store read inline on the calling UI thread.
@@ -263,8 +285,18 @@ pub(super) async fn open_worker(path: PathBuf) -> Result<DatabaseWorker, DbError
 async fn open_foreground(path: PathBuf) -> Result<DatabaseWorker, DbError> {
     let configured = config_path().exists();
     let result = open_worker_inner(path.clone()).await;
-    if configured && result.is_err() {
-        status().update(|s| s.phase = Phase::ReadOnly);
+    if let Err(error) = &result {
+        let detail = crate::activity::database_detail(error);
+        if configured {
+            status().update(|s| {
+                s.phase = Phase::ReadOnly;
+                s.detail = Some(detail.clone());
+            });
+        }
+        let _ = day_async::spawn_blocking(move || {
+            crate::activity::record("library_open", "", "error", &detail)
+        })
+        .await;
     }
     if configured && result.is_err() && path.is_file() {
         return DatabaseWorker::open(move || {
@@ -289,13 +321,18 @@ async fn open_worker_inner(path: PathBuf) -> Result<DatabaseWorker, DbError> {
         })
         .await?;
         if worker.read(|db| Ok(adapter::is_installed(db))).await? {
-            status().update(|s| s.phase = Phase::ReadOnly);
+            status().update(|s| {
+                s.phase = Phase::ReadOnly;
+                s.detail = Some("config.missing".into());
+            });
+            let _ = day_async::spawn_blocking(|| {
+                crate::activity::record("library_open", "", "error", "config.missing")
+            })
+            .await;
         }
         return Ok(worker);
     }
-    let mut config: Config =
-        serde_json::from_slice(&std::fs::read(config_path()).map_err(|_| failure())?)
-            .map_err(|_| failure())?;
+    let mut config = read_config()?;
     if let Some(name) = &config.disconnect_backup {
         // Filename is generated locally; never let a modified configuration select another path.
         if !name.starts_with("webdav-disconnect-")
@@ -354,42 +391,50 @@ async fn open_worker_inner(path: PathBuf) -> Result<DatabaseWorker, DbError> {
             .map(|i| i.space().to_owned())
             .unwrap_or_default();
     });
-    let secret = secret().await?;
-    // Preserve the existing account name before any future container relocation. An already
-    // moved legacy container whose secret cannot be found still fails explicitly.
+    let replica = open_library(&path, &config).await?;
     if config.credential_key.is_none() {
         config.credential_key = Some(config.key(&store_dir()));
-        save_config(&config)?;
-    }
-    let identity = Arc::new(config.identity.clone().ok_or_else(failure)?);
-    identity.validate().map_err(|_| failure())?;
-    let client = make_client(
-        &config.endpoint,
-        config.username,
-        secret.password.to_string(),
-        config.reqwest,
-        Policy::default(),
-    )?;
-    let replica = adapter::open(&path, identity.clone(), Arc::new(|_| Ok(())))
-        .await
-        .map_err(|_| failure())?;
-    if config.seed {
-        adapter::seed(&replica).await.map_err(|_| failure())?;
+        if save_config(&config).is_err() {
+            crate::activity::record("library_open", "", "warning", "config.save");
+        }
     }
     update_pending(&replica).await;
     let worker = replica.worker();
     REPLICA.with(|r| *r.borrow_mut() = Some(replica));
-    CLIENT.with(|r| *r.borrow_mut() = Some(client));
+
     status().update(|s| {
         s.phase = if config.paused {
             Phase::Paused
         } else {
             Phase::Ready
         };
-        s.space_id = identity.space().to_owned();
     });
     Ok(worker)
 }
+fn replica_error(error: day_sync::Error) -> DbError {
+    match error {
+        day_sync::Error::Database(e) => e,
+        other => DbError::driver(other.to_string()),
+    }
+}
+
+async fn open_library(path: &std::path::Path, config: &Config) -> Result<Replica, DbError> {
+    let identity = config
+        .identity
+        .clone()
+        .ok_or_else(|| DbError::driver("sync.identity"))?;
+    identity
+        .validate()
+        .map_err(|_| DbError::driver("sync.identity"))?;
+    let replica = adapter::open(path, Arc::new(identity), Arc::new(|_| Ok(())))
+        .await
+        .map_err(replica_error)?;
+    if config.seed {
+        adapter::seed(&replica).await.map_err(replica_error)?;
+    }
+    Ok(replica)
+}
+
 /// The same write participant and device identity must protect article imports in either mode.
 pub(super) async fn background_session<F, Fut, T>(body: F) -> Result<T, DbError>
 where
@@ -398,6 +443,12 @@ where
 {
     let guard = LIBRARY_SESSION.lock().await;
     if let Some((worker, replica)) = &*guard {
+        if replica.is_none() && worker.read(|db| Ok(adapter::is_installed(db))).await? {
+            return Err(DbError::new(
+                day_persistence::DbErrorKind::Deny,
+                "news.webdav.read_only_recovery",
+            ));
+        }
         let session = (worker.clone(), replica.clone());
         drop(guard);
         return body(session.0, session.1).await;
@@ -407,20 +458,11 @@ where
         return Err(DbError::driver("library.uninitialized"));
     }
     let replica = if config_path().exists() {
-        let config: Config =
-            serde_json::from_slice(&std::fs::read(config_path()).map_err(|_| failure())?)
-                .map_err(|_| failure())?;
+        let config = read_config()?;
         if config.disconnect_backup.is_some() {
             return Err(failure());
         }
-        let identity = config.identity.ok_or_else(failure)?;
-        let replica = adapter::open(&path, Arc::new(identity), Arc::new(|_| Ok(())))
-            .await
-            .map_err(|_| failure())?;
-        if config.seed {
-            adapter::seed(&replica).await.map_err(|_| failure())?;
-        }
-        Some(replica)
+        Some(open_library(&path, &config).await?)
     } else {
         None
     };
@@ -468,9 +510,7 @@ pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Res
             return Ok(false);
         }
     }
-    let config: Config =
-        serde_json::from_slice(&std::fs::read(config_path()).map_err(|_| failure())?)
-            .map_err(|_| failure())?;
+    let config = read_config()?;
     if config.paused || config.disconnect_backup.is_some() {
         return Ok(false);
     }
@@ -480,17 +520,11 @@ pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Res
         "background_sync"
     };
     crate::activity::record(operation, "", "started", "");
-    let secret = secret().await.inspect_err(|_| {
-        crate::activity::record(operation, "", "error", "credential.unavailable")
+    let reqwest = config.reqwest;
+    let client = sync_client(config, &replica).await.inspect_err(|e| {
+        crate::activity::record(operation, "", "error", &crate::activity::database_detail(e))
     })?;
-    let client = make_client(
-        &config.endpoint,
-        config.username,
-        secret.password.to_string(),
-        config.reqwest,
-        Policy::default(),
-    )?;
-    let journal = diagnostics::Journal::begin(path, false, config.reqwest).await;
+    let journal = diagnostics::Journal::begin(path, false, reqwest).await;
     let recording = diagnostics::RecordingStore::new(&client);
     // Leave remote cleanup to foreground passes. A short wake is for reading and
     // publishing library changes, and a cleanup backlog can need many DELETEs.
@@ -499,6 +533,8 @@ pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Res
         ..Default::default()
     };
     let result = replica.sync_with_options(&recording, options).await;
+    #[cfg(not(sync_progress_api))]
+    apply_partial(&replica, &result).await;
     let metrics = recording.metrics(result.as_ref().ok());
     let delay = retry_delay(result.as_ref().err(), 1);
     if let Some(journal) = journal {
@@ -522,7 +558,7 @@ pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Res
             crate::activity::record_sync(
                 operation,
                 "error",
-                &diagnostics::sync_detail(&error),
+                &recording.failure_detail(&error),
                 &metrics,
             );
             Err(failure())
@@ -665,6 +701,17 @@ pub fn prepare(
         });
     });
 }
+// The published engine can strand a validated partial batch when a later
+// GET fails. Keep the transport failure visible and never mark it successful.
+#[cfg(not(sync_progress_api))]
+async fn apply_partial(r: &Replica, result: &Result<day_sync::SyncReport, day_sync::Error>) {
+    if matches!(result, Err(day_sync::Error::Store(_)))
+        && let Err(error) = r.apply_ready().await
+    {
+        crate::activity::record("sync", "", "error", &diagnostics::sync_detail(&error));
+    }
+}
+
 fn sync_activity(result: &Result<day_sync::SyncReport, day_sync::Error>) -> (&'static str, String) {
     match result {
         Err(e) => ("error", diagnostics::sync_detail(e)),
@@ -763,11 +810,7 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
     ) {
         return None;
     }
-    let r = REPLICA.with(|r| r.borrow().clone());
-    let c = CLIENT.with(|r| r.borrow().clone());
-    let (Some(r), Some(c)) = (r, c) else {
-        return None;
-    };
+    let r = REPLICA.with(|r| r.borrow().clone())?;
     status().update(|s| {
         s.detail = None;
         s.phase = Phase::Working;
@@ -812,13 +855,52 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
                 }
             }
         }
+        let client = async { sync_client(read_config()?, &r).await }.await;
+        let c = match client {
+            Ok(client) => client,
+            Err(error) => {
+                let temporary = matches!(
+                    error.message.as_str(),
+                    "credential.unavailable" | "config.unavailable"
+                );
+                let detail = crate::activity::database_detail(&error);
+                BACKOFF.with(|n| {
+                    n.set(if temporary {
+                        daynews_time::now_unix() + 60
+                    } else {
+                        i64::MAX
+                    })
+                });
+                status().update(|s| {
+                    s.detail = Some(detail.clone());
+                    s.progress = None;
+                    s.phase = if temporary {
+                        Phase::Failed
+                    } else {
+                        Phase::Attention
+                    };
+                });
+                refresh::set_sync_pending(true);
+                IN_FLIGHT.with(|slot| slot.borrow_mut().take());
+                let _ = day_async::spawn_blocking(move || {
+                    crate::activity::record("sync", "", "error", &detail)
+                })
+                .await;
+                return false;
+            }
+        };
         let journal =
             diagnostics::Journal::begin(diagnostic_path, MANUAL.with(Cell::get), reqwest).await;
         let before = refresh::active_feeds(&r.worker()).await;
         let recording = diagnostics::RecordingStore::new(&c);
         let result = progress::run(&r, &recording).await;
+        #[cfg(not(sync_progress_api))]
+        apply_partial(&r, &result).await;
         let metrics = recording.metrics(result.as_ref().ok());
-        let (outcome, detail) = sync_activity(&result);
+        let (outcome, detail) = match &result {
+            Err(error) => ("error", recording.failure_detail(error)),
+            Ok(_) => sync_activity(&result),
+        };
         let _ = day_async::spawn_blocking(move || {
             crate::activity::record_sync("sync", outcome, &detail, &metrics)
         })
@@ -1045,6 +1127,47 @@ fn sync_directory(path: &std::path::Path) -> Result<(), DbError> {
 #[cfg(test)]
 mod retry_tests {
     use super::*;
+    #[test]
+    fn local_journal_opens_without_server_or_keychain_and_rejects_wrong_identity() {
+        crate::native::tests::wait(async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("test.db");
+            let mut config = Config {
+                identity: Some(Identity::create_space_for(adapter::PROFILE).unwrap()),
+                endpoint: "https://fixture.invalid/".into(),
+                folder: None,
+                username: String::new(),
+                credential_key: None,
+                seed: false,
+                reqwest: false,
+                paused: false,
+                disconnect_backup: None,
+            };
+            let replica = open_library(&path, &config).await.unwrap();
+            replica
+                .worker()
+                .write(|container| {
+                    let db = Db {
+                        container: container.clone(),
+                    };
+                    db.add_feed("https://fixture.invalid/test", "Synthetic feed", None);
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            assert!(adapter::pending_uploads(&replica).await.unwrap() > 0);
+            config.identity = Some(Identity::create_space_for(adapter::PROFILE).unwrap());
+            assert!(
+                matches!(sync_client(config.clone(), &replica).await, Err(e) if e.message == "sync.wrong_space")
+            );
+            replica.close().await.unwrap();
+            drop(replica);
+            assert!(
+                matches!(open_library(&path, &config).await, Err(e) if e.message == "sync.wrong_space")
+            );
+        });
+    }
+
     #[test]
     fn paused_sync_is_visible_until_refresh_can_proceed_without_pending_state() {
         IN_FLIGHT.with(|slot| slot.borrow_mut().take());

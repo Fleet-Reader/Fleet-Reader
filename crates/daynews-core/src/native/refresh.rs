@@ -156,6 +156,12 @@ async fn before_refresh(manual: bool) -> bool {
 
 async fn run(selection: Selection, manual: bool) -> Result<(), DbError> {
     let worker = ready_worker().await?;
+    #[cfg(feature = "experimental-webdav")]
+    if webdav::status().get_untracked().phase == webdav::Phase::ReadOnly {
+        // A single startup entry explains the failure. Fetching every publisher
+        // would discard all responses and flood the activity journal.
+        return Ok(());
+    }
     // The minute timer must not provoke a DAV round trip when no publishers are due.
     if matches!(selection, Selection::Due)
         && select_feeds(&worker, selection).await?.is_empty()

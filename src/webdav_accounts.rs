@@ -3,7 +3,13 @@
 use crate::res;
 use day::prelude::*;
 use day_piece_settings::{Group, Section, rows};
-use day_piece_webdav_settings::{AccountFields, Labels, SectionLabels};
+#[cfg(not(shared_account_section))]
+mod compat;
+#[cfg(not(shared_account_section))]
+use compat::{AccountFields, account_sections};
+#[cfg(shared_account_section)]
+use day_piece_webdav_settings::{AccountFields, account_sections};
+use day_piece_webdav_settings::{Labels, SectionLabels};
 use daynews_core::webdav::{self, Phase};
 
 #[cfg(not(shared_webdav_activity))]
@@ -69,7 +75,7 @@ fn sections() -> Vec<Section> {
             ),
             day_piece_webdav_settings::failure_details(res::str::dav_more_info(), move || {
                 let s = status.get();
-                if !matches!(s.phase, Phase::Failed | Phase::Attention) {
+                if !matches!(s.phase, Phase::Failed | Phase::Attention | Phase::ReadOnly) {
                     return None;
                 }
                 s.detail
@@ -93,7 +99,7 @@ fn sections() -> Vec<Section> {
             )
             .row(crate::activity::button_row()),
     );
-    sections.extend(day_piece_webdav_settings::account_sections(
+    sections.extend(account_sections(
         move || {
             status.with(|s| AccountFields {
                 endpoint: s.endpoint.clone(),
@@ -106,7 +112,7 @@ fn sections() -> Vec<Section> {
         configured,
         busy,
         SectionLabels {
-            server_section: res::str::dav_server_section(),
+            server_section: res::str::dav_info_title(),
             account_section: res::str::dav_account_section(),
             help: res::str::dav_description(),
             fields: Labels {
@@ -164,8 +170,7 @@ fn advanced(space_id: Signal<String>, reqwest: Signal<bool>) -> impl Piece {
                     res::str::dav_reqwest(),
                     toggle(reqwest).id(day::id!(dav_reqwest)),
                 ),
-            ))
-            .footer(res::str::dav_advanced_help()),))
+            )),))
             .grow(Dimension::Width),
             when(configured, move || {
                 column((

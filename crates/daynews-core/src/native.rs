@@ -1252,8 +1252,8 @@ async fn refresh_one(id: u64, url: String) -> bool {
     };
     let (outcome, detail) = fetch_outcome(&result);
     let applied = apply_update(worker, id, url, result).await;
-    let (outcome, detail) = if applied.is_err() {
-        ("error", "db.write".into())
+    let (outcome, detail) = if let Err(e) = &applied {
+        ("error", crate::activity::database_detail(e))
     } else {
         (outcome, detail)
     };

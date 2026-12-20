@@ -2,10 +2,10 @@
 //! The device's activity journal, shared by foreground refresh and scheduled work.
 use crate::res;
 // Compatibility with the crates.io lock until the shared viewer is published.
-#[cfg(not(shared_webdav_activity))]
+#[cfg(not(shared_activity_actions))]
 mod viewer;
 use day::prelude::*;
-#[cfg(shared_webdav_activity)]
+#[cfg(shared_activity_actions)]
 use day_piece_webdav_settings::activity as viewer;
 use daynews_core::activity::{self, Entry};
 
@@ -39,7 +39,7 @@ fn page(sheet: Option<Signal<bool>>) -> impl Piece {
     });
     day::reactive::Scope::current().on_cleanup(move || refresh.abort());
 
-    viewer::log(
+    viewer::log_with_actions(
         move || {
             entries.with(|rows| {
                 rows.iter()
@@ -71,7 +71,55 @@ fn page(sheet: Option<Signal<bool>>) -> impl Piece {
             empty: res::str::activity_empty(),
         },
         sheet,
+        actions(entries),
     )
+}
+
+fn actions(entries: Signal<Vec<Entry>>) -> impl Piece {
+    let clearing = Signal::new(false);
+    let clear_failed = Signal::new(false);
+    column((
+        divider(),
+        row((
+            label(res::str::activity_retention(res::str::ActivityRetention {
+                days: activity::RETENTION_DAYS as f64,
+                feeds: activity::FEED_LIMIT as f64,
+                other: activity::LIBRARY_LIMIT as f64,
+            }))
+            .font(Font::Caption)
+            .secondary()
+            .grow(Dimension::Width),
+            button(res::str::activity_clear())
+                .id(day::id!(activity_clear))
+                .enabled(move || !clearing.get() && entries.with(|rows| !rows.is_empty()))
+                .action(move || {
+                    let dialog = alert(res::str::activity_clear_title())
+                        .message(res::str::activity_clear_message())
+                        .destructive(res::str::activity_clear(), ())
+                        .cancel(res::str::sync_cancel());
+                    day::task(async move {
+                        if dialog.present().await.is_some() {
+                            clearing.set(true);
+                            let cleared = matches!(
+                                day_async::spawn_blocking(activity::clear).await,
+                                Ok(Ok(()))
+                            );
+                            // The revision-driven refresh also picks up any concurrent writes.
+                            clear_failed.set_if_changed(!cleared);
+                            clearing.set(false);
+                        }
+                    });
+                }),
+        ))
+        .spacing(Space::S)
+        .align(VAlign::Center)
+        .padding(Space::M),
+        when(
+            move || clear_failed.get(),
+            || label(res::str::activity_clear_failed()),
+        ),
+    ))
+    .grow(Dimension::Width)
 }
 
 fn detail(entry: &Entry) -> String {
@@ -113,6 +161,7 @@ fn headline(entry: &Entry) -> String {
         "background_sync" => res::str::activity_background_sync(),
         "exit_sync" => res::str::activity_exit_sync(),
         "sync" => res::str::activity_sync(),
+        "library_open" => res::str::activity_library_open(),
         "background_fetch" => res::str::activity_background_fetch(),
         "schedule" => res::str::activity_schedule(),
         "fetch" => res::str::activity_foreground_fetch(),

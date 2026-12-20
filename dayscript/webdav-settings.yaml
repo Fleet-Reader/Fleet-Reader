@@ -6,6 +6,13 @@ flow:
   - toolbar: { item: settings, only_on: [ios-uikit, android-material] }
   - tap: { id: prefs_group:accounts, only_on: [ios-uikit, android-material] }
   - wait_for: { id: dav_endpoint }
+  - dialog_mode: { mode: scripted }
+  - scroll_to: { id: dav_info, skip_on: [ios-uikit] }
+  - tap: { id: dav_info }
+  - assert_presented: {}
+  - respond: { button: 0 }
+  - dialog_mode: { mode: native }
+  - assert_visible: { id: dav_endpoint }
   - assert_visible: { id: dav_folder }
   - assert_visible: { id: dav_username }
   - assert_visible: { id: dav_password }

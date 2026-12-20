@@ -12,6 +12,16 @@ fn main() {
     if std::env::var("DEP_DAY_PIECE_WEBDAV_SETTINGS_ACTIVITY_API").as_deref() == Ok("2") {
         println!("cargo::rustc-cfg=shared_webdav_activity");
     }
+    println!("cargo::rustc-check-cfg=cfg(shared_activity_actions)");
+    println!("cargo::rerun-if-env-changed=DEP_DAY_PIECE_WEBDAV_SETTINGS_ACTIVITY_ACTIONS");
+    if std::env::var("DEP_DAY_PIECE_WEBDAV_SETTINGS_ACTIVITY_ACTIONS").as_deref() == Ok("1") {
+        println!("cargo::rustc-cfg=shared_activity_actions");
+    }
+    println!("cargo::rustc-check-cfg=cfg(shared_account_section)");
+    println!("cargo::rerun-if-env-changed=DEP_DAY_PIECE_WEBDAV_SETTINGS_ACCOUNT_SECTION");
+    if std::env::var("DEP_DAY_PIECE_WEBDAV_SETTINGS_ACCOUNT_SECTION").as_deref() == Ok("1") {
+        println!("cargo::rustc-cfg=shared_account_section");
+    }
     // WebView 0.6 has no Cargo links metadata. Use the application's resolved
     // version so a development build with 0.7 can exercise native HTML while
     // the release lock continues to build with the published resource API.

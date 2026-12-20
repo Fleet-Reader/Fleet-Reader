@@ -104,7 +104,7 @@ fn existing_activity_gains_metrics_and_preserves_unknown_counts() {
     let db = rusqlite::Connection::open(&file).unwrap();
     db.execute_batch("CREATE TABLE activity(id INTEGER PRIMARY KEY, time INTEGER NOT NULL, operation TEXT NOT NULL,
         source TEXT NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL);
-        INSERT INTO activity VALUES(1,1,'sync','','completed','');").unwrap();
+        INSERT INTO activity VALUES(1,unixepoch(),'sync','','completed','');").unwrap();
     let transfer = activity::SyncMetrics {
         elapsed_ms: 120,
         sent_bytes: 81,
@@ -125,7 +125,10 @@ fn existing_activity_gains_metrics_and_preserves_unknown_counts() {
     assert_eq!(log[1].metrics.as_ref(), Some(&transfer));
     assert_eq!(log[2].metrics, None);
     assert_eq!(activity::recent(true).unwrap(), [log[0].clone()]);
-    db.execute("DELETE FROM activity", []).unwrap();
+    let before = activity::revision();
+    activity::clear().unwrap();
+    assert!(activity::revision() > before);
+    assert!(activity::recent(false).unwrap().is_empty());
     let remaining: i64 = db
         .query_row("SELECT count(*) FROM sync_metrics", [], |r| r.get(0))
         .unwrap();

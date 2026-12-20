@@ -35,7 +35,23 @@ fn queued(s: &Status) -> Option<String> {
 
 fn reason(detail: &str) -> String {
     let has = |code| detail.split(" · ").any(|s| s == code);
-    if has("store.unauthorized") || has("HTTP 401") {
+    if has("credential.unavailable") {
+        res::str::dav_credential_locked()
+    } else if has("credential.missing") || has("credential.invalid") {
+        res::str::dav_credential_missing()
+    } else if has("config.missing")
+        || has("config.invalid")
+        || has("config.unavailable")
+        || has("config.save")
+    {
+        res::str::dav_config_error()
+    } else if has("news.webdav.read_only_recovery") || has("db.Deny") {
+        res::str::dav_writes_denied()
+    } else if has("sync.busy") || has("sync.lock_file") || has("db.Busy") {
+        res::str::dav_busy_error()
+    } else if has("network.expensive") || has("network.constrained") || has("network.cellular") {
+        res::str::dav_restricted()
+    } else if has("store.unauthorized") || has("HTTP 401") {
         res::str::dav_auth_error()
     } else if has("store.forbidden") || has("HTTP 403") {
         res::str::dav_access_error()
@@ -49,7 +65,7 @@ fn reason(detail: &str) -> String {
         res::str::dav_dns_error()
     } else if has("tls") {
         res::str::dav_tls_error()
-    } else if has("sync.wrong_space") || has("sync.endpoint_changed") {
+    } else if has("sync.wrong_space") || has("sync.identity") || has("sync.endpoint_changed") {
         res::str::dav_space_error()
     } else if has("sync.integrity")
         || has("sync.remote_objects_rejected")
@@ -59,7 +75,7 @@ fn reason(detail: &str) -> String {
         res::str::dav_integrity_error()
     } else if has("sync.remote_history_missing") || has("store.incomplete_listing") {
         res::str::dav_missing_error()
-    } else if has("sync.database") {
+    } else if has("sync.database") || detail.starts_with("db.") {
         res::str::dav_database_error()
     } else if has("sync.unsupported_format") {
         res::str::dav_version_error()
@@ -116,8 +132,39 @@ pub fn activity_detail(outcome: &str, detail: &str) -> String {
     {
         return warnings(&w).join("\n");
     }
-    if outcome == "error" && detail.starts_with("sync.") {
-        return format!("{}\n{detail}", reason(detail));
+    if matches!(outcome, "error" | "warning")
+        && ([
+            "sync.",
+            "db.",
+            "config.",
+            "credential.",
+            "network.",
+            "store.",
+            "dav.",
+        ]
+        .iter()
+        .any(|p| detail.starts_with(p))
+            || matches!(detail, "timeout" | "dns" | "tls" | "connect"))
+    {
+        let mut lines = vec![reason(detail)];
+        let mut codes = Vec::new();
+        for part in detail.split(" · ") {
+            if let Some(ms) = part
+                .strip_prefix("operation_ms=")
+                .and_then(|v| v.parse::<u64>().ok())
+            {
+                lines.push(res::str::activity_failed_request(ms as f64).format());
+            } else if let Some(count) = part
+                .strip_prefix("operations=")
+                .and_then(|v| v.parse::<u64>().ok())
+            {
+                lines.push(res::str::dav_operations(count as f64).format());
+            } else {
+                codes.push(part);
+            }
+        }
+        lines.push(codes.join(" · "));
+        return lines.join("\n");
     }
     detail.to_owned()
 }
@@ -215,7 +262,7 @@ pub fn details(s: &Status) -> String {
             })
             .format(),
         );
-    } else if matches!(s.phase, Phase::Failed | Phase::Attention) {
+    } else if matches!(s.phase, Phase::Failed | Phase::Attention | Phase::ReadOnly) {
         lines.push(reason(s.detail.as_deref().unwrap_or_default()));
     }
     if !s

@@ -126,12 +126,13 @@ fn details(entry: &Entry) -> impl Piece + use<> {
 
 /// Show newest-first entries in a recycling native list. Desktop selection updates the
 /// detail pane. On a phone the same selection pushes a detail page with native back navigation.
-pub fn log(
+pub fn log_with_actions(
     entries: impl Fn() -> Vec<Entry> + 'static,
     loaded: Signal<bool>,
     failed: Signal<bool>,
     labels: Labels,
     sheet: Option<Signal<bool>>,
+    actions: impl Piece,
 ) -> impl Piece {
     let all = Memo::new(entries);
     let errors = Signal::new(false);
@@ -223,6 +224,7 @@ pub fn log(
     .grow(Dimension::Both);
     let list_page = column((
         controls,
+        actions,
         divider(),
         when(
             move || failed.get(),

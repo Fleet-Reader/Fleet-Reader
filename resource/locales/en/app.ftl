@@ -404,11 +404,15 @@ settings_word_cloud_system_font = System
 
 # Experimental WebDAV enrollment. Private credentials are never shown in these controls.
 dav_settings_title = Sync
-dav_server_section = Server
-dav_account_section = Account
+dav_info_title = About WebDAV sync
+dav_account_section = WebDAV account
 dav_sync_interval = Automatic sync interval
 dav_sync_interval_minutes = { NUMBER($minutes) } min
-dav_description = WebDAV keeps your subscriptions, collections, feed order, read/unread choices, and stars in a folder on your server. Each device downloads article content separately. Tags stay on each device, and Feedbin accounts sync separately.
+dav_description = WebDAV syncs subscriptions, collections, feed order, read status, and stars. Each device downloads articles separately and keeps its own tags. Feedbin syncs separately.
+
+    To join an existing library, enter its ID under Advanced before connecting. Leave the ID blank to create a library.
+
+    After changing the HTTP client, choose Save credentials.
     Use a server you trust: sync files are not encrypted on the server. To connect another device, copy the library ID from Advanced and enter it there before connecting. Changing the server requires disconnecting first.
 dav_endpoint = Server URL
 dav_password = Password
@@ -423,11 +427,18 @@ dav_attention = Library sync needs attention
 
 dav_username = Username
 
-dav_update_credentials = Save password
+dav_update_credentials = Save credentials
 
 
 # Experimental recovery keeps the library visible without silently bypassing journaling.
-dav_read_only = Sync could not start. Check your account details and restart.
+dav_read_only = The library is read-only because sync could not start.
+dav_credential_locked = The secure credential store is unavailable. Unlock the device and retry sync.
+dav_credential_missing = The saved password is missing or unreadable. Save your password again in Sync settings.
+dav_config_error = Fleet Reader could not access the saved sync configuration. Check Sync settings and restart.
+dav_writes_denied = The library rejected a write. Check the log entry for opening the sync library and restart Fleet Reader.
+dav_busy_error = Another session may be using the library. Close any other instance and retry.
+dav_restricted = Sync is blocked on this network. Retry on unrestricted Wi-Fi.
+activity_failed_request = Failed operation took { NUMBER($elapsed) } ms.
 dav_pause = Pause synchronization
 dav_resume = Resume synchronization
 dav_paused = Sync is paused. Changes are saved on this device.
@@ -441,7 +452,6 @@ dav_copy_space = Copy library ID
 
 dav_connect = Connect
 dav_advanced = Advanced
-dav_advanced_help = To join an existing library, enter its ID before connecting. Leave it empty to create a new library. Save your password to apply a networking change.
 
 
 refresh_preparing = Preparing refresh…
@@ -510,6 +520,12 @@ dav_diagnostic = Connection details: { $detail }
 badge_setting = Show unread count on app icon
 badge_include_feed = Include in app icon badge
 activity_log = Activity Log
+activity_clear = Clear Log
+activity_clear_title = Clear the activity log?
+activity_clear_message = This removes all activity entries on this device, including hidden entries. Your articles, sync settings and other devices are unaffected.
+activity_clear_failed = Couldn’t clear the activity log. Try again.
+activity_retention = Up to { NUMBER($days) } days · { NUMBER($feeds) } feed entries and { NUMBER($other) } other entries
+activity_library_open = Opening the sync library
 activity_errors = Errors only
 activity_copy = Copy Contents
 activity_done = Done

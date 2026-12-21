@@ -411,6 +411,8 @@ fn shell_body(
         site_browser::browser_cover(),
         subscriptions::subscription_sheet(),
     ))
+    // The presentation hosts have no height. Leave no gaps around them or the status bar.
+    .spacing(0.0)
     .grow(Dimension::Both)
 }
 

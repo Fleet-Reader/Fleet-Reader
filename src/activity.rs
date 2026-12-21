@@ -13,6 +13,21 @@ pub fn button_row() -> day_piece_settings::Row {
     viewer::button_row(res::str::activity_log(), page)
 }
 
+/// Use the same window identity and content as the Sync settings action so
+/// clicking another failure brings the existing viewer forward.
+pub fn open_log() {
+    const WINDOW: &str = "webdav.activity";
+    day::open_window(
+        day::WindowOptions::default()
+            .key(WINDOW)
+            .title(res::str::activity_log().format())
+            .size(660.0, 520.0)
+            .min_size(360.0, 280.0)
+            .remember_frame(WINDOW),
+        || page(None),
+    );
+}
+
 fn page(sheet: Option<Signal<bool>>) -> impl Piece {
     let entries = Signal::new(Vec::<Entry>::new());
     let failed = Signal::new(false);

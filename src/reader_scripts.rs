@@ -136,6 +136,15 @@ fn editor(open: Signal<Option<String>>, target: &str) -> impl Piece + use<> {
             .to_owned()
     });
     let status = Signal::new(String::new());
+    // Saved, removed or refused: the caption sits away from the buttons, so speak it too.
+    watch(
+        move || status.get(),
+        |text, _| {
+            if !text.is_empty() {
+                announce(text);
+            }
+        },
+    );
     let installed: Vec<String> = read().sites.into_keys().collect();
     // The picker binds the position: 0 is "new site", then the installed origins in order.
     let mut choices = vec![res::str::reader_script_new_site().format()];
@@ -188,12 +197,15 @@ fn editor(open: Signal<Option<String>>, target: &str) -> impl Piece + use<> {
         } else {
             res::str::reader_script_app()
         })
-        .font(Font::Headline),
+        .font(Font::Headline)
+        .a11y(|a| a.role(Role::Heading(1))),
         when(
             move || site,
             move || {
                 column((
-                    picker(selected, choices.clone()).id(day::id!(reader_script_sites)),
+                    picker(selected, choices.clone())
+                        .a11y(|a| a.label(res::str::site_label()))
+                        .id(day::id!(reader_script_sites)),
                     labeled(
                         res::str::reader_script_address(),
                         text_field(address)
@@ -220,6 +232,7 @@ fn editor(open: Signal<Option<String>>, target: &str) -> impl Piece + use<> {
             .spellcheck(false)
             .min_lines(8)
             .max_lines(14)
+            .a11y(|a| a.label(res::str::reader_script_label()))
             .id(day::id!(reader_script_source))
             .grow(Dimension::Both),
         row((

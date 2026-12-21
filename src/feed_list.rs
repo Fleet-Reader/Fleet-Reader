@@ -579,6 +579,7 @@ pub fn collections_editor() -> impl Piece {
                             picker(SortBinding(id), sort_options())
                                 .menu()
                                 .separators_before([5])
+                                .a11y(|a| a.label(res::str::sort_feeds()))
                                 .id(day::id!(collection_sort, id)),
                         ))
                         .spacing(Space::XS)

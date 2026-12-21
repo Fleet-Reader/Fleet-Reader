@@ -82,6 +82,7 @@ pub fn welcome() -> impl Piece {
     column((
         label(crate::res::str::welcome_title())
             .font(Font::Headline)
+            .a11y(|a| a.role(Role::Heading(2)))
             .id(day::id!(welcome_title)),
         label(crate::res::str::welcome_note())
             .font(Font::Body)
@@ -111,7 +112,13 @@ pub fn welcome() -> impl Piece {
                     .spacing(2.0)
                     .align(HAlign::Leading)
                     .grow(Dimension::Width),
-                    toggle(picked(&feed)).id(day::id!(welcome_feed, id)),
+                    // A bare switch has no name of its own: give it the feed's.
+                    toggle(picked(&feed))
+                        .a11y({
+                            let name = feed.title.clone();
+                            move |a| a.label(name)
+                        })
+                        .id(day::id!(welcome_feed, id)),
                 ))
                 .spacing(Space::S)
                 .grow(Dimension::Width)
@@ -325,6 +332,15 @@ pub fn subscription_sheet() -> impl Piece {
                 }
             },
         );
+        // A verdict lands in a caption away from the Verify button; speak it.
+        watch(
+            move || status.get(),
+            |text, _| {
+                if !text.is_empty() {
+                    announce(text);
+                }
+            },
+        );
         column((
             // The sheet's actions sit beside its title, where a phone's keyboard can't cover them.
             row((
@@ -334,6 +350,7 @@ pub fn subscription_sheet() -> impl Piece {
                 spacer().grow(Dimension::Width),
                 label(crate::res::str::new_feed_title())
                     .font(Font::Headline)
+                    .a11y(|a| a.role(Role::Heading(1)))
                     .id(day::id!(subscription_title)),
                 spacer().grow(Dimension::Width),
                 button(crate::res::str::subscribe_action())
@@ -392,6 +409,7 @@ pub fn subscription_sheet() -> impl Piece {
                 text_field(address)
                     .input_purpose(InputPurpose::Url)
                     .placeholder(crate::res::str::subscribe_placeholder())
+                    .a11y(|a| a.label(crate::res::str::subscribe_placeholder()))
                     .id(day::id!(feed_url))
                     .grow(Dimension::Width),
                 button(crate::res::str::subscribe_verify())
@@ -443,6 +461,7 @@ pub fn subscription_sheet() -> impl Piece {
                 .id(day::id!(feed_verification_status)),
             label(move || title.get())
                 .font(Font::Headline)
+                .a11y(|a| a.role(Role::Heading(2)))
                 .id(day::id!(feed_preview_title)),
             list(items(move || articles.get(), |a| a.guid.clone()), |slot| {
                 column((

@@ -70,8 +70,13 @@ fn row_for(
                 move || {
                     // A drawn shape, not an empty container with a background: a childless
                     // container has no content to paint on GTK/Qt.
+                    // The dot is the row's only sign of its unread state; say it in words.
                     circle()
                         .fill(theme::UNREAD_DOT)
+                        .a11y(|a| {
+                            a.role(Role::Image)
+                                .label(crate::res::str::article_state_unread())
+                        })
                         .frame(DOT, DOT)
                         .id_of(move || day::id!(unread_dot, id()))
                 },
@@ -128,6 +133,7 @@ fn row_for(
                     .font(FOOTER_FONT)
                     .font_scale(scale)
                     .color(theme::STAR)
+                    .a11y(|a| a.label(crate::res::str::article_state_starred()))
             },
         ),
     ))
@@ -285,6 +291,7 @@ pub fn timeline_pane() -> impl Piece {
                     .font(Font::Title3)
                     .weight(FontWeight::Bold)
                     .color(theme::TEXT)
+                    .a11y(|a| a.role(Role::Heading(1)))
                     .id(day::id!(scope_title)),
                 label(move || {
                     let n = sc.scope_unread.get();
@@ -324,6 +331,7 @@ pub fn timeline_pane() -> impl Piece {
             move || {
                 row((text_field(search)
                     .placeholder(crate::res::str::search_placeholder())
+                    .a11y(|a| a.label(crate::res::str::search_placeholder()))
                     .id(day::id!(search))
                     .grow(Dimension::Width),))
                 .padding(Insets {

@@ -585,6 +585,7 @@ fn article_text() -> impl Piece {
                 .font(Font::Title3)
                 .weight(FontWeight::Bold)
                 .color(theme::TEXT)
+                .a11y(|a| a.role(Role::Heading(2)))
                 .any()
         } else {
             label(b.text).color(theme::TEXT).any()
@@ -603,7 +604,8 @@ fn article_text() -> impl Piece {
             })
             .font(Font::Title2)
             .bold()
-            .color(theme::TEXT),
+            .color(theme::TEXT)
+            .a11y(|a| a.role(Role::Heading(1))),
             keyed(
                 move || {
                     st.article.with(|a| {

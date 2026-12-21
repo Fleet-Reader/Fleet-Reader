@@ -243,96 +243,20 @@ pub fn status_bar() -> impl Piece {
     when(
         || !crate::settings::TOOLBAR_SETTINGS && crate::settings::STATUS_BAR.get(),
         || {
-            let st = daynews_core::state();
-            let muted = theme::TEXT_MUTED;
-            let refreshing =
-                move || !sync_busy() && !library_busy() && st.refresh_progress.get().is_some();
-            let idle =
-                move || !sync_busy() && !library_busy() && st.refresh_progress.get().is_none();
             column((
                 divider(),
-                // One line of text on the leading side, and the progress and its controls on the
-                // trailing side, at one fixed height: a refresh or a sync starting must not move
-                // the window's content.
-                row((
-                    when(idle, move || {
-                        label(move || {
-                            let (feeds, errors) = st
-                                .feeds
-                                .with(|f| (f.len(), f.iter().filter(|row| row.has_error).count()));
-                            let mut parts = vec![
-                                res::str::unread_count(st.total_unread.get() as f64).format(),
-                                res::str::status_bar_feeds(feeds as f64).format(),
-                            ];
-                            if errors > 0 {
-                                parts.push(res::str::feed_failures(errors as f64).format());
-                            }
-                            parts.join(" · ")
-                        })
-                        .font(Font::Caption)
-                        .single_line()
-                        .color(muted)
-                        .id(day::id!(status_bar_summary))
-                    })
-                    .otherwise(move || {
-                        label(move || {
-                            if library_busy() && !sync_busy() {
-                                library_text().unwrap_or_default()
-                            } else {
-                                sync_activity().or_else(refresh_text).unwrap_or_default()
-                            }
-                        })
-                        .font(Font::Caption)
-                        .single_line()
-                        .color(muted)
-                        .id(day::id!(status_bar_activity))
-                    }),
-                    spacer().grow(Dimension::Width),
-                    when(sync_busy, sync_controls),
-                    when(
-                        || library_busy() && !sync_busy(),
-                        || {
-                            when(
-                                || library_fraction().is_some(),
-                                || {
-                                    progress(|| library_fraction().unwrap_or_default())
-                                        .width(PROGRESS_WIDTH)
-                                        .id(day::id!(dav_status_bar_progress))
-                                },
-                            )
-                            .otherwise(|| spinner().frame(14.0, 14.0))
-                        },
-                    ),
-                    when(refreshing, move || {
-                        progress(move || {
-                            st.refresh_progress
-                                .get()
-                                .map_or(0.0, |(done, total)| done as f64 / total.max(1) as f64)
-                        })
-                        .width(PROGRESS_WIDTH)
-                        .id(day::id!(status_bar_progress))
-                    }),
-                    when(idle, move || {
-                        label(move || {
-                            library_text()
-                                .or_else(|| {
-                                    last_updated()
-                                        .map(|at| crate::format::updated_status(at, clock().get()))
-                                })
-                                .unwrap_or_default()
-                        })
-                        .font(Font::Caption)
-                        .single_line()
-                        .color(muted)
-                        .id(day::id!(status_bar_updated))
-                    }),
-                ))
-                .spacing(Space::S)
-                .align(VAlign::Center)
-                .padding(Insets::symmetric(12.0, 0.0))
-                .height(STATUS_BAR_HEIGHT)
+                when(
+                    || {
+                        sync_busy()
+                            || library_busy()
+                            || daynews_core::state().refresh_progress.get().is_some()
+                    },
+                    busy_status,
+                )
+                .otherwise(idle_status)
                 .grow(Dimension::Width),
             ))
+            .spacing(0.0)
             .background(theme::BG_ALT)
             .id(day::id!(status_bar))
             .grow(Dimension::Width)
@@ -343,6 +267,138 @@ pub fn status_bar() -> impl Piece {
 /// The status bar's height, the same idle or busy.
 const STATUS_BAR_HEIGHT: f64 = 24.0;
 const PROGRESS_WIDTH: f64 = 140.0;
+
+// Give the row itself a full-height child so the caption and native activity
+// indicator share the same center, even when no controls are visible.
+fn status_spacer() -> impl Piece {
+    spacer().height(STATUS_BAR_HEIGHT).grow(Dimension::Width)
+}
+
+fn failure_link(text: impl Fn() -> String + 'static) -> impl Piece {
+    #[cfg(not(target_arch = "wasm32"))]
+    let message = link(text, "#webdav.activity").on_link(|_| crate::activity::open_log());
+    // The web build has no local journal.
+    #[cfg(target_arch = "wasm32")]
+    let message = label(text).color(theme::TEXT_MUTED);
+    message.font(Font::Caption).single_line()
+}
+
+fn idle_status() -> impl Piece {
+    let library = Memo::new(|| {
+        #[cfg(all(feature = "experimental-webdav", not(target_arch = "wasm32")))]
+        return daynews_core::webdav::status().with(crate::library_sync::idle_summary);
+        #[cfg(not(all(feature = "experimental-webdav", not(target_arch = "wasm32"))))]
+        (None::<String>, None::<String>)
+    });
+    let st = daynews_core::state();
+    let errors = move || {
+        st.feeds
+            .with(|feeds| feeds.iter().filter(|f| f.has_error).count())
+    };
+    row((
+        label(move || {
+            res::str::activity_pair(res::str::ActivityPair {
+                first: res::str::unread_count(st.total_unread.get() as f64).format(),
+                second: res::str::status_bar_feeds(st.feeds.with(Vec::len) as f64).format(),
+            })
+            .format()
+        })
+        .font(Font::Caption)
+        .single_line()
+        .color(theme::TEXT_MUTED)
+        .id(day::id!(status_bar_summary)),
+        when(
+            move || errors() > 0,
+            move || {
+                failure_link(move || res::str::feed_failures(errors() as f64).format())
+                    .id(day::id!(status_bar_failures))
+            },
+        ),
+        status_spacer(),
+        when(
+            move || library.with(|(issue, _)| issue.is_some()),
+            move || {
+                failure_link(move || library.get().0.unwrap_or_default())
+                    .id(day::id!(status_bar_sync_failure))
+            },
+        ),
+        label(move || match library.get() {
+            (None, None) => last_updated()
+                .map(|at| crate::format::updated_status(at, clock().get()))
+                .unwrap_or_default(),
+            (_, info) => info.unwrap_or_default(),
+        })
+        .font(Font::Caption)
+        .single_line()
+        .color(theme::TEXT_MUTED)
+        .id(day::id!(status_bar_updated)),
+    ))
+    .spacing(Space::S)
+    .align(VAlign::Center)
+    .padding(Insets::symmetric(12.0, 0.0))
+    .grow(Dimension::Width)
+}
+
+fn busy_status() -> impl Piece {
+    let refresh = daynews_core::state().refresh_progress;
+    row((
+        label(|| {
+            if library_busy() && !sync_busy() {
+                library_text().unwrap_or_default()
+            } else {
+                sync_activity().or_else(refresh_text).unwrap_or_default()
+            }
+        })
+        .font(Font::Caption)
+        .single_line()
+        .color(theme::TEXT_MUTED)
+        .id(day::id!(status_bar_activity)),
+        when(
+            move || !sync_busy() && !library_busy(),
+            move || {
+                // An empty bar looks stalled while discovering feeds or waiting for the
+                // first response (including the entire refresh of a single feed).
+                when(
+                    move || {
+                        refresh
+                            .get()
+                            .is_some_and(|(done, total)| done > 0 && total > 0)
+                    },
+                    move || {
+                        progress(move || {
+                            refresh
+                                .get()
+                                .map_or(0.0, |(done, total)| done as f64 / total.max(1) as f64)
+                        })
+                        .width(PROGRESS_WIDTH)
+                        .id(day::id!(status_bar_progress))
+                    },
+                )
+                .otherwise(|| spinner().frame(14.0, 14.0).id(day::id!(status_bar_spinner)))
+            },
+        ),
+        status_spacer(),
+        when(sync_busy, sync_controls),
+        when(
+            || library_busy() && !sync_busy(),
+            || {
+                when(
+                    || library_fraction().is_some(),
+                    || {
+                        progress(|| library_fraction().unwrap_or_default())
+                            .width(PROGRESS_WIDTH)
+                            .id(day::id!(dav_status_bar_progress))
+                    },
+                )
+                .otherwise(|| spinner().frame(14.0, 14.0))
+            },
+        ),
+    ))
+    .spacing(Space::S)
+    .align(VAlign::Center)
+    .padding(Insets::symmetric(12.0, 0.0))
+    .grow(Dimension::Width)
+}
 
 /// A sync's timing, progress and the way to stop it, at the trailing end of the status bar.
 #[cfg(not(target_arch = "wasm32"))]

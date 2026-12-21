@@ -357,6 +357,7 @@ pub fn dashboard() -> impl Piece {
             .weight(FontWeight::Bold)
             .color(theme::TEXT)
             .single_line()
+            .a11y(|a| a.role(Role::Heading(1)))
             .id(day::id!(dashboard_title)),
         when(
             move || {
@@ -727,7 +728,8 @@ fn words_card(
         column((
             label(res::str::dashboard_words_title())
                 .preset(&HEADLINE)
-                .color(theme::TEXT),
+                .color(theme::TEXT)
+                .a11y(|a| a.role(Role::Heading(2))),
             when(
                 move || words.with(|w| w.as_ref().is_some_and(|w| !w.is_empty())),
                 || {
@@ -832,7 +834,17 @@ fn words_card(
                     Cursor::Default
                 }
             })
-            .a11y(|a| a.label(res::str::dashboard_words_title()))
+            // The selection filters the article list, and the canvas shows it only by color.
+            .a11y(move |a| {
+                a.label(res::str::dashboard_words_title()).value(move || {
+                    let selected = filter.get().selected_words().join(", ");
+                    if selected.is_empty() {
+                        String::new()
+                    } else {
+                        res::str::dashboard_words_selected(selected).format()
+                    }
+                })
+            })
             .grow(Dimension::Both),
         ))
         .spacing(4.0)

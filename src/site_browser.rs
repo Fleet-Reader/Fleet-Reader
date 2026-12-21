@@ -274,6 +274,15 @@ pub fn site_controls(feed: u64) -> impl Piece {
     let clear = Signal::new(false);
     let started = Signal::new(false);
     let status = Signal::new(String::new());
+    // Forgetting site data finishes in the background; speak the outcome.
+    watch(
+        move || status.get(),
+        |text, _| {
+            if !text.is_empty() {
+                announce(text);
+            }
+        },
+    );
     let engine = JsHandle::new();
     let url = Signal::new("about:blank".to_owned());
     column((

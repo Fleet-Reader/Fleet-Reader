@@ -11,7 +11,9 @@ pub fn feedbin_page() -> impl Piece {
     let password = Signal::new(String::new());
     let merge = Signal::new(false);
     column((
-        label(res::str::sync_feedbin()).font(Font::Title2),
+        label(res::str::sync_feedbin())
+            .font(Font::Title2)
+            .a11y(|a| a.role(Role::Heading(1))),
         label(res::str::sync_description()).font(Font::Body),
         sync_progress(),
         when(
@@ -22,11 +24,13 @@ pub fn feedbin_page() -> impl Piece {
                     text_field(username)
                         .input_purpose(InputPurpose::Email)
                         .placeholder(res::str::sync_username())
+                        .a11y(|a| a.label(res::str::sync_username()))
                         .id(day::id!(sync_username))
                         .grow(Dimension::Width),
                     label(res::str::sync_password()),
                     secure_field(password)
                         .placeholder(res::str::sync_password())
+                        .a11y(|a| a.label(res::str::sync_password()))
                         .id(day::id!(sync_password))
                         .grow(Dimension::Width),
                     button(res::str::sync_sign_in())
@@ -218,6 +222,7 @@ pub fn sync_progress() -> impl Piece {
                                     .and_then(|p| p.fraction())
                                     .unwrap_or(0.0)
                             })
+                            .a11y(|a| a.label(res::str::sync_progress_label()))
                             .id(day::id!(sync_progress_bar))
                             .grow(Dimension::Width)
                         },

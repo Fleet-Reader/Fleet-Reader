@@ -217,23 +217,33 @@ pub fn summary(s: &Status) -> Option<String> {
         };
         return Some(pair(text, time));
     }
-    let mut text = match s.phase {
-        Phase::Ready => warnings(&s.warnings).into_iter().next(),
-        Phase::Failed | Phase::Attention => Some(reason(s.detail.as_deref().unwrap_or_default())),
-        Phase::Paused => Some(res::str::dav_pause_status().format()),
-        Phase::ReadOnly => return Some(res::str::dav_read_only().format()),
-        _ => return None,
-    };
-    if let Some(count) = queued(s) {
-        text = Some(match text {
-            Some(line) => pair(line, count),
-            None => count,
-        });
+    let (issue, info) = idle_summary(s);
+    combine(issue, info)
+}
+
+fn combine(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(a), Some(b)) => Some(pair(a, b)),
+        (a, b) => a.or(b),
     }
-    text.map(|line| match retry(s) {
-        Some(next) => pair(line, next),
-        None => line,
-    })
+}
+
+/// Only the first part opens the journal. Queue counts and retry times stay plain.
+pub fn idle_summary(s: &Status) -> (Option<String>, Option<String>) {
+    let (issue, info) = match s.phase {
+        Phase::Ready => (warnings(&s.warnings).into_iter().next(), None),
+        Phase::Failed | Phase::Attention => {
+            (Some(reason(s.detail.as_deref().unwrap_or_default())), None)
+        }
+        Phase::Paused => (None, Some(res::str::dav_pause_status().format())),
+        Phase::ReadOnly => return (Some(res::str::dav_read_only().format()), None),
+        _ => return (None, None),
+    };
+    let info = combine(info, queued(s));
+    if issue.is_none() && info.is_none() {
+        return (None, None);
+    }
+    (issue, combine(info, retry(s)))
 }
 
 pub fn details(s: &Status) -> String {
@@ -299,4 +309,50 @@ pub fn title(s: &Status) -> String {
         Phase::DisconnectRestart => res::str::dav_disconnect_restart(),
     }
     .format()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_journal_messages_are_links() {
+        res::locales::install();
+        let mut status = Status {
+            phase: Phase::Ready,
+            pending: 2,
+            ..Status::default()
+        };
+        assert_eq!(idle_summary(&status).0, None);
+        assert!(idle_summary(&status).1.is_some());
+
+        status.phase = Phase::Attention;
+        status.detail = Some("credential.missing".into());
+        let (issue, info) = idle_summary(&status);
+        assert_eq!(issue, Some(res::str::dav_credential_missing().format()));
+        assert_eq!(
+            info,
+            Some(pair(
+                queued(&status).unwrap(),
+                res::str::dav_manual_retry().format()
+            ))
+        );
+        assert_eq!(summary(&status), combine(issue, info));
+
+        status.phase = Phase::Failed;
+        assert!(idle_summary(&status).0.is_some());
+        status.phase = Phase::ReadOnly;
+        assert_eq!(
+            idle_summary(&status),
+            (Some(res::str::dav_read_only().format()), None)
+        );
+        status.phase = Phase::Paused;
+        assert!(idle_summary(&status).0.is_none());
+        status.phase = Phase::Ready;
+        status.warnings.interrupted = true;
+        assert_eq!(
+            idle_summary(&status).0,
+            Some(res::str::dav_interrupted().format())
+        );
+    }
 }

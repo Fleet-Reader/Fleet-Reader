@@ -249,6 +249,26 @@ dashboard_refreshing = Checking feeds now…
 dashboard_manual = Manual refresh is selected. Automatic would use this cadence.
 dashboard_fixed = A fixed refresh interval is selected. Automatic would use this cadence.
 dashboard_no_schedule = Subscribe to a feed to see its refresh forecast.
+feed_failures = { $count ->
+    [one] ⚠ 1 feed failed
+   *[other] ⚠ { NUMBER($count) } feeds failed
+}
+feed_failure_detail = { $count ->
+    [one] { $reason } · 1 failed check
+   *[other] { $reason } · { NUMBER($count) } consecutive failures
+}
+feed_failure_dns = Couldn’t resolve the server name
+feed_failure_timeout = Connection timed out
+feed_failure_connect = Couldn’t reach the server
+feed_failure_tls = Secure connection failed
+feed_failure_insecure = Insecure connection blocked
+feed_failure_parse = Unrecognized feed format
+feed_failure_http = Server returned HTTP { $status }
+feed_failure_restricted = Network access restricted
+feed_failure_large = Feed exceeds the size limit
+feed_failure_redirect = Too many redirects
+feed_failure_other = Couldn’t refresh the feed
+feed_failure_retry = Retry
 dashboard_backoff = Some feeds are backing off after an error or an origin-requested delay.
 dashboard_policy = Feeds that publish less often are checked less often.
 dashboard_show = Feed overview

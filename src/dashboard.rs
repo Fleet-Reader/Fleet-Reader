@@ -5,7 +5,10 @@ use crate::theme;
 use day::prelude::*;
 use day_core::{Boundary, Flex, Layout, LayoutOps};
 use day_spec::{Affine, Point, Proposal, Rect};
-use daynews_db::{Scope, dashboard::Dashboard};
+use daynews_db::{
+    Scope,
+    dashboard::{Dashboard, PollingFeed},
+};
 use std::rc::Rc;
 
 type Data = Signal<Option<Dashboard>>;
@@ -200,7 +203,9 @@ fn schedule(data: Data, clock: Signal<i64>) -> AnyPiece {
 /// Why the schedule is what it is: backing off, a fixed interval, or the automatic policy.
 fn policy(data: Data) -> String {
     if read(data, |d| {
-        d.feeds.iter().any(|f| f.failed || f.retry_after.is_some())
+        d.feeds
+            .iter()
+            .any(|f| f.last_error.is_some() || f.retry_after.is_some())
     }) {
         res::str::dashboard_backoff().format()
     } else if !crate::refresh_schedule::automatic(crate::refresh_schedule::schedule().0)
@@ -211,11 +216,112 @@ fn policy(data: Data) -> String {
         res::str::dashboard_policy().format()
     }
 }
+// Older databases stored arbitrary platform messages. Never display those verbatim:
+// a network error can include a subscription token or part of the server response.
+fn failure_text(feed: &PollingFeed) -> String {
+    let error = feed.last_error.as_deref().unwrap_or_default();
+    let status = error
+        .strip_prefix("HTTP ")
+        .or_else(|| error.strip_prefix("server returned HTTP "))
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|s| (100..600).contains(s));
+    let reason = match error {
+        "http.dns" | "network error: Dns" => res::str::feed_failure_dns(),
+        "http.timeout" | "network error: Timeout" => res::str::feed_failure_timeout(),
+        "http.connect" | "network error: Connect" => res::str::feed_failure_connect(),
+        "http.tls" => res::str::feed_failure_tls(),
+        "http.network_restricted" => res::str::feed_failure_restricted(),
+        "http.body_too_large" => res::str::feed_failure_large(),
+        "http.redirect_limit" => res::str::feed_failure_redirect(),
+        _ if error.contains("App Transport Security") => res::str::feed_failure_insecure(),
+        _ if error == "feed.parse" || error.starts_with("could not parse feed:") => {
+            res::str::feed_failure_parse()
+        }
+        _ => status.map_or_else(res::str::feed_failure_other, |n| {
+            res::str::feed_failure_http(n.to_string())
+        }),
+    };
+    res::str::feed_failure_detail(res::str::FeedFailureDetail {
+        count: f64::from(feed.failures.max(1)),
+        reason: reason.format(),
+    })
+    .format()
+}
+
+fn failures(data: Data, clock: Signal<i64>) -> impl Piece {
+    let count = move || {
+        read(data, |d| {
+            d.feeds.iter().filter(|f| f.last_error.is_some()).count()
+        })
+    };
+    when(
+        move || count() > 0,
+        move || {
+            disclosure_group(
+                move || res::str::feed_failures(count() as f64),
+                move || {
+                    column((each(
+                        items(
+                            move || {
+                                read(data, |d| {
+                                    let mut feeds: Vec<_> = d
+                                        .feeds
+                                        .iter()
+                                        .filter(|f| f.last_error.is_some())
+                                        .cloned()
+                                        .collect();
+                                    feeds.sort_by_key(|f| std::cmp::Reverse(f.failures));
+                                    feeds
+                                })
+                            },
+                            |feed: &PollingFeed| feed.id,
+                        ),
+                        move |slot| {
+                            let id = slot.get().id;
+                            row((
+                                column((
+                                    label(move || slot.get().title)
+                                        .font(Font::Headline)
+                                        .single_line(),
+                                    label(move || failure_text(&slot.get()))
+                                        .font(Font::Footnote)
+                                        .color(theme::TEXT_MUTED)
+                                        .grow(Dimension::Width),
+                                ))
+                                .align(HAlign::Leading)
+                                .grow(Dimension::Width),
+                                button(res::str::feed_failure_retry())
+                                    .enabled(move || {
+                                        daynews_core::state().refresh_progress.get().is_none()
+                                            && slot
+                                                .get()
+                                                .retry_after
+                                                .is_none_or(|until| until <= clock.get())
+                                    })
+                                    .action(move || daynews_core::refresh_feed(id))
+                                    .id(day::id!(feed_failure_retry, id)),
+                            ))
+                            .align(VAlign::Center)
+                            .spacing(Space::S)
+                            .grow(Dimension::Width)
+                        },
+                    ),))
+                    .spacing(Space::S)
+                    .grow(Dimension::Width)
+                },
+            )
+            .id(day::id!(dashboard_failures))
+            .grow(Dimension::Width)
+        },
+    )
+}
+
 /// The refresh schedule and its policy for a group of feeds.
 fn forecast(data: Data, clock: Signal<i64>) -> AnyPiece {
     card(
         column((
             schedule(data, clock),
+            failures(data, clock),
             label(move || policy(data))
                 .font(Font::Caption2)
                 .color(theme::TEXT_MUTED)
@@ -511,6 +617,7 @@ fn feed_settings(feed: u64, data: Data, scope: Signal<Scope>, clock: Signal<i64>
         column((
             form((rows,)).grow(Dimension::Width),
             schedule(data, clock),
+            failures(data, clock),
             label(move || policy(data))
                 .font(Font::Caption2)
                 .color(theme::TEXT_MUTED)

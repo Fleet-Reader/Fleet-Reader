@@ -25,7 +25,8 @@ pub fn install() {
 fn schedule(mode: Refresh) {
     let seconds = match mode {
         Refresh::Manual => 0,
-        Refresh::Automatic => 3600,
+        // Wakes check eligibility. Each publisher and WebDAV keep their own cadence.
+        Refresh::Automatic => 15 * 60,
         _ => mode.minutes() * 60,
     };
     platform::schedule(seconds);

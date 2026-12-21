@@ -257,12 +257,17 @@ pub fn status_bar() -> impl Piece {
                 row((
                     when(idle, move || {
                         label(move || {
-                            let feeds = st.feeds.with(|f| f.len());
-                            format!(
-                                "{} · {}",
+                            let (feeds, errors) = st
+                                .feeds
+                                .with(|f| (f.len(), f.iter().filter(|row| row.has_error).count()));
+                            let mut parts = vec![
                                 res::str::unread_count(st.total_unread.get() as f64).format(),
-                                res::str::status_bar_feeds(feeds as f64).format()
-                            )
+                                res::str::status_bar_feeds(feeds as f64).format(),
+                            ];
+                            if errors > 0 {
+                                parts.push(res::str::feed_failures(errors as f64).format());
+                            }
+                            parts.join(" · ")
                         })
                         .font(Font::Caption)
                         .single_line()

@@ -359,9 +359,14 @@ struct History {
     // Successful polling must not erase the last failure before someone can inspect it.
     last_failure: Option<Attempt>,
 }
+pub(super) fn dns_failure(error: &sync::Error) -> bool {
+    Failure::sync(error).transport.as_deref() == Some("dns")
+}
+
 /// A cold worker and the foreground scheduler share one clock. An unfinished pass still
 /// contacted the server and must not immediately trigger another attempt on the next wake.
 pub(super) struct Schedule {
+    pub dns_failures: u32,
     pub last: i64,
     pub retry_at: Option<i64>,
     pub complete: bool,
@@ -399,7 +404,18 @@ pub(super) fn last_attempt(path: &std::path::Path) -> Option<Schedule> {
         .and_then(|report| serde_json::from_value(report.clone()).ok())
         .unwrap_or_default();
     warnings.interrupted = last.finished_at.is_none();
+    let dns_failures = history
+        .attempts
+        .iter()
+        .rev()
+        .take_while(|a| {
+            !a.previous_configuration
+                && a.outcome == "failed"
+                && a.error.as_ref().and_then(|e| e.transport.as_deref()) == Some("dns")
+        })
+        .count() as u32;
     Some(Schedule {
+        dns_failures,
         warnings,
         detail: previous.and_then(|a| a.error.as_ref()).map(Failure::detail),
         last: last.finished_at.unwrap_or(last.started_at),
@@ -599,6 +615,38 @@ mod tests {
             "sync.remote_objects_rejected · rejected=3"
         );
     }
+    #[test]
+    fn dns_backoff_survives_cold_wakes_and_resets_after_success() {
+        crate::native::tests::wait(async {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("diagnostics.json");
+            let inner = sync::MemoryStore::new();
+            let store = RecordingStore::new(&inner);
+            for failures in 1..=3 {
+                let error = sync::Error::Store(StoreError::with_source(
+                    sync::StoreErrorKind::Unavailable,
+                    dav::Error::Transport {
+                        source: dav::http::HttpError::Dns,
+                        outcome: dav::WriteOutcome::NotSent,
+                    },
+                ));
+                assert!(dns_failure(&error));
+                Journal::start(path.clone(), false, false)
+                    .unwrap()
+                    .finish(&Err(error), None, Some(456), &store)
+                    .await;
+                let schedule = last_attempt(&path).unwrap();
+                assert_eq!(schedule.dns_failures, failures);
+                assert_eq!(schedule.retry_at, Some(456));
+            }
+            Journal::start(path.clone(), false, false)
+                .unwrap()
+                .finish(&Ok(sync::SyncReport::default()), None, Some(900), &store)
+                .await;
+            assert_eq!(last_attempt(&path).unwrap().dns_failures, 0);
+        });
+    }
+
     #[test]
     fn bounded_history_survives_restart_and_keeps_last_failure() {
         crate::native::tests::wait(async {

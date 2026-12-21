@@ -1345,7 +1345,7 @@ async fn apply_update(
                             _ => None,
                         };
                         d.set_feed_retry_after(id, until);
-                        d.set_feed_error(id, &e.to_string());
+                        d.set_feed_error(id, &e.diagnostic());
                         false
                     }
                 })

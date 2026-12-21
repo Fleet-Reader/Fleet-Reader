@@ -680,6 +680,29 @@ fn undated_items_sort_by_first_seen_not_the_epoch() {
 }
 
 #[test]
+fn reopening_retries_legacy_transport_failures_without_resetting_identity_or_server_backoff() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let db = Db::open(&path).unwrap();
+    let url = "http://fixture.invalid/rss";
+    let id = db.add_feed(url, "Synthetic feed", None);
+    let later = db.add_feed("https://later.invalid/rss", "Delayed", None);
+    let now = daynews_db::now_unix();
+    db.set_feed_error(id, "network error: Io(App Transport Security policy)");
+    db.set_feed_retry_after(later, Some(now + 4000));
+    db.set_feed_error(later, "network error: Dns");
+    db.container.save().unwrap();
+    drop(db);
+    let db = Db::open(&path).unwrap();
+    assert_eq!(db.due_feeds(now).unwrap(), [(id, url.to_owned())]);
+    assert_eq!(db.due_feeds(now + 4000).unwrap().len(), 2);
+    db.set_feed_error(id, "http.dns");
+    db.container.save().unwrap();
+    drop(db);
+    assert!(Db::open(&path).unwrap().due_feeds(now).unwrap().is_empty());
+}
+
+#[test]
 fn feed_errors_are_recorded_and_cleared_by_a_good_refresh() {
     let db = Db::open_in_memory().unwrap();
     let url = "https://e.example/f";
@@ -904,6 +927,22 @@ fn adaptive_due_times_priority_and_failure_backoff_are_durable() {
     assert!(row.next_poll_at().peek().unwrap() >= now + 3600);
     db.feed_checked(fast, None, None);
     assert_eq!(row.poll_failures().peek(), 0);
+
+    db.set_feed_error(fast, "http.dns");
+    let retry = row.next_poll_at().peek().unwrap();
+    assert!((60..=62).contains(&(retry - now)));
+    assert!(db.due_feeds(retry - 1).unwrap().is_empty());
+    assert_eq!(db.due_feeds(retry).unwrap()[0].0, fast);
+    for _ in 0..8 {
+        db.set_feed_error(fast, "http.dns");
+    }
+    assert!((900..=902).contains(&(row.next_poll_at().peek().unwrap() - now)));
+    db.set_feed_retry_after(fast, Some(now + 4000));
+    db.set_feed_error(fast, "http.dns");
+    assert_eq!(row.next_poll_at().peek(), Some(now + 4000));
+    db.feed_checked(fast, None, None);
+    assert_eq!(row.poll_failures().peek(), 0);
+    assert_eq!(row.last_error().peek(), None);
 }
 
 #[test]

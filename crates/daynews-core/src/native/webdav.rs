@@ -105,6 +105,12 @@ fn automatic_deadline(last: Option<i64>, backoff: i64, interval: i64) -> i64 {
         .max(backoff)
 }
 
+// A DNS lookup never reached the server. Retry at the recorded backoff instead
+// of making a short network interruption cost a full successful polling interval.
+fn interval_anchor(last: i64, dns_failed: bool) -> Option<i64> {
+    (!dns_failed).then_some(last)
+}
+
 /// Earliest scheduled pass, respecting both the user's interval and server backoff.
 pub fn next_attempt() -> Option<i64> {
     let deadline = automatic_deadline(
@@ -492,9 +498,10 @@ pub(super) async fn pending_replica() -> Option<Replica> {
 pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Result<bool, DbError> {
     let _transport = TRANSPORT.lock().await;
     let path = store_dir().join("webdav-diagnostics.json");
-    if diagnostics::last_attempt(&path).is_some_and(|schedule| {
+    let previous = diagnostics::last_attempt(&path);
+    if previous.as_ref().is_some_and(|schedule| {
         automatic_deadline(
-            Some(schedule.last),
+            interval_anchor(schedule.last, schedule.dns_failures > 0),
             schedule.retry_at.unwrap_or(0),
             interval_seconds(),
         ) > daynews_time::now_unix()
@@ -536,7 +543,8 @@ pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Res
     #[cfg(not(sync_progress_api))]
     apply_partial(&replica, &result).await;
     let metrics = recording.metrics(result.as_ref().ok());
-    let delay = retry_delay(result.as_ref().err(), 1);
+    let failures = previous.map_or(1, |s| s.dns_failures + 1);
+    let delay = retry_delay(result.as_ref().err(), failures);
     if let Some(journal) = journal {
         let snapshot = adapter::progress(&replica).await.ok();
         journal
@@ -828,7 +836,11 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
             if let Ok(Some(schedule)) =
                 day_async::spawn_blocking(move || diagnostics::last_attempt(&read_path)).await
             {
-                LAST_ATTEMPT.with(|n| n.set(Some(schedule.last)));
+                LAST_ATTEMPT
+                    .with(|n| n.set(interval_anchor(schedule.last, schedule.dns_failures > 0)));
+                if schedule.dns_failures > 0 {
+                    FAILURES.with(|n| n.set(n.get().max(schedule.dns_failures)));
+                }
                 BACKOFF.with(|n| n.set(schedule.retry_at.unwrap_or(0)));
                 if !MANUAL.with(Cell::get) && !automatic_due() {
                     status().update(|s| {
@@ -925,7 +937,8 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
         let complete = result.is_ok()
             && !warnings.incomplete()
             && snapshot.as_ref().is_ok_and(|v| v.pending_uploads == 0);
-        LAST_ATTEMPT.with(|n| n.set(Some(daynews_time::now_unix())));
+        let dns_failed = result.as_ref().is_err_and(diagnostics::dns_failure);
+        LAST_ATTEMPT.with(|n| n.set(interval_anchor(daynews_time::now_unix(), dns_failed)));
         let next = delay
             .map(|seconds| daynews_time::now_unix().saturating_add(seconds))
             .unwrap_or(i64::MAX);
@@ -1238,6 +1251,18 @@ mod retry_tests {
 
     #[test]
     fn automatic_triggers_share_the_interval_and_honor_longer_server_backoff() {
+        assert_eq!(
+            automatic_deadline(interval_anchor(100, true), 130, 900),
+            130
+        );
+        assert_eq!(
+            automatic_deadline(interval_anchor(100, false), 130, 900),
+            1000
+        );
+        assert_eq!(
+            automatic_deadline(interval_anchor(100, true), 1900, 900),
+            1900
+        );
         assert_eq!(automatic_deadline(None, 0, 900), 0);
         assert_eq!(automatic_deadline(Some(100), 0, 900), 1000);
         assert_eq!(automatic_deadline(Some(100), 1300, 900), 1300);

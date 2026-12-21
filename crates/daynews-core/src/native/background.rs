@@ -33,7 +33,10 @@ pub fn background_refresh(
     if cancelled() {
         return BackgroundResult::Retry;
     }
-    let deadline = Instant::now() + Duration::from_secs(23);
+    // Android's network-constrained worker can outlive a short UIKit refresh.
+    // Always honor the OS cancellation token, including during the sync head start.
+    let budget = if cfg!(target_os = "android") { 60 } else { 23 };
+    let deadline = Instant::now() + Duration::from_secs(budget);
     crate::activity::record("background", "", "started", "");
     let cancelled = &cancelled;
     let work = webdav::background_session(|worker, replica| async move {
@@ -66,6 +69,7 @@ pub fn background_refresh(
             },
             sync_then_fetch(
                 sync,
+                until(Instant::now() + Duration::from_secs(6), cancelled),
                 publish_badge(),
                 poll_feeds(worker.clone(), fixed_seconds),
                 || cancelled() || Instant::now() >= deadline,
@@ -102,23 +106,32 @@ pub fn background_refresh(
     }
 }
 
-/// Select publishers only after WebDAV has had its turn. A transport error still leaves
-/// time for independent feed checks, but remains a failure of the overall refresh.
+/// Start with read flags. If WebDAV is slow, keep polling it alongside publishers
+/// instead of spending the entire wake on a single server. Both paths share the
+/// database worker, which applies retained flags when articles arrive in either order.
 async fn sync_then_fetch(
     sync: impl Future<Output = Result<bool, DbError>>,
+    head_start: impl Future<Output = ()>,
     badge: impl Future<Output = Result<(), DbError>>,
     feeds: impl Future<Output = Result<(), DbError>>,
     expired: impl Fn() -> bool,
 ) -> Option<Result<(), DbError>> {
-    let sync = match sync.await {
-        Ok(true) => badge.await,
-        Ok(false) => Ok(()),
-        Err(error) => Err(error),
+    use futures_util::future::{Either, join, select};
+    let apply = async {
+        if sync.await? {
+            badge.await?;
+        }
+        Ok(())
     };
-    if expired() {
-        return None;
+    futures_util::pin_mut!(apply, head_start);
+    match select(apply, head_start).await {
+        _ if expired() => None,
+        Either::Left((result, _)) => Some(result.and(feeds.await)),
+        Either::Right(((), pending)) => {
+            let (result, fetched) = join(pending, feeds).await;
+            Some(result.and(fetched))
+        }
     }
-    Some(sync.and(feeds.await))
 }
 
 /// Flush a foreground actor's durable outbox while UIKit briefly extends its lifetime.
@@ -251,6 +264,7 @@ mod tests {
                     events.borrow_mut().push("read flags applied");
                     Ok(true)
                 },
+                std::future::pending(),
                 async {
                     events.borrow_mut().push("badge");
                     Ok(())
@@ -273,6 +287,35 @@ mod tests {
     }
 
     #[test]
+    fn slow_sync_continues_while_publishers_make_progress() {
+        block_on(async {
+            let (tx, rx) = day_async::oneshot();
+            let events = RefCell::new(Vec::new());
+            let result = sync_then_fetch(
+                async {
+                    events.borrow_mut().push("sync");
+                    rx.await.unwrap();
+                    Ok(true)
+                },
+                ready(()),
+                async {
+                    events.borrow_mut().push("badge");
+                    Ok(())
+                },
+                async {
+                    events.borrow_mut().push("feeds");
+                    tx.send(());
+                    Ok(())
+                },
+                || false,
+            )
+            .await;
+            result.unwrap().unwrap();
+            assert_eq!(*events.borrow(), ["sync", "feeds", "badge"]);
+        });
+    }
+
+    #[test]
     fn skipped_or_failed_sync_releases_feeds_and_preserves_the_outcome() {
         for fail in [false, true] {
             let sync = if fail {
@@ -283,6 +326,7 @@ mod tests {
             let fetched = Cell::new(false);
             let result = block_on(sync_then_fetch(
                 ready(sync),
+                std::future::pending(),
                 async { panic!("no completed sync to publish") },
                 async {
                     fetched.set(true);
@@ -300,6 +344,7 @@ mod tests {
         let badge_published = Cell::new(false);
         let result = block_on(sync_then_fetch(
             ready(Ok(true)),
+            std::future::pending(),
             async {
                 badge_published.set(true);
                 Ok(())

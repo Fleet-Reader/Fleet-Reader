@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Feed discovery from a fetched representation. Pure candidate extraction is separately testable.
 use crate::{CacheValidators, FeedError, FeedUpdate};
-use day_part_http::{Request, Response};
+use day_part_http::Response;
 use html5ever::{
     tendril::StrTendril,
     tokenizer::{
@@ -34,7 +34,12 @@ pub fn web_url(value: &str) -> Option<Url> {
 }
 pub async fn discover(url: &str) -> Result<Discovery, FeedError> {
     let url = web_url(url).ok_or_else(|| FeedError::Parse("invalid subscription URL".into()))?;
-    let response = day_part_http::fetch_limited_future(Request::get(url.as_str()).header("Accept", "application/atom+xml, application/rss+xml, application/feed+json, application/xml, text/xml, text/html;q=0.9, */*;q=0.1").timeout(std::time::Duration::from_secs(25)).timeout_total(std::time::Duration::from_secs(30)), 16 * 1024 * 1024).await.map_err(FeedError::Http)?;
+    let response = crate::transport::get(
+        url.as_str(),
+        "application/atom+xml, application/rss+xml, application/feed+json, application/xml, text/xml, text/html;q=0.9, */*;q=0.1",
+        &CacheValidators::default(),
+        |_,_| {},
+    ).await.map_err(FeedError::Http)?;
     let requested = url.to_string();
     #[cfg(not(target_arch = "wasm32"))]
     {

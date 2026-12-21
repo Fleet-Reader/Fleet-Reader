@@ -13,7 +13,8 @@ pub struct PollingFeed {
     pub next: Option<i64>,
     pub retry_after: Option<i64>,
     pub last_checked: Option<i64>,
-    pub failed: bool,
+    pub last_error: Option<String>,
+    pub failures: u32,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Dashboard {
@@ -581,7 +582,8 @@ impl Db {
                     next: feed.next_poll_at,
                     retry_after: feed.retry_after,
                     last_checked: feed.last_fetched_at,
-                    failed: feed.last_error.is_some(),
+                    last_error: feed.last_error,
+                    failures: feed.poll_failures,
                 });
             }
         }

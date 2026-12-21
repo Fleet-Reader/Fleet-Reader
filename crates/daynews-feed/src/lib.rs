@@ -6,6 +6,7 @@
 //! derived, which body wins) lives here rather than being spread through the UI.
 
 pub mod discovery;
+mod transport;
 pub use day_part_http::HttpError;
 
 /// A feed as we store it: channel metadata plus its current items.
@@ -143,7 +144,7 @@ pub fn parse(bytes: &[u8], base_url: &str) -> Result<ParsedFeed, FeedError> {
 }
 
 /// Fetch and parse. Sends a browser-ish `Accept` because some hosts serve HTML to unknown
-/// clients, and follows the part's platform-native redirect handling.
+/// clients. Transport upgrades do not change the subscription or its identity base.
 pub async fn fetch(url: &str) -> Result<ParsedFeed, FeedError> {
     fetch_with_base(url, url).await
 }
@@ -210,20 +211,14 @@ async fn fetch_conditional_with_base(
     fingerprint: Option<&str>,
     progress: impl FnMut(u64, Option<u64>),
 ) -> Result<FeedUpdate, FeedError> {
-    let req = day_part_http::Request::get(fetch_url)
-        .header(
-            "Accept",
-            "application/atom+xml, application/rss+xml, application/xml;q=0.9, */*;q=0.8",
-        )
-        .header("User-Agent", USER_AGENT)
-        .conditional(validators)
-        .timeout(std::time::Duration::from_secs(25))
-        .timeout_total(std::time::Duration::from_secs(30));
-    // One shared native client reuses connections. Bound bytes even for chunked responses.
-    let response =
-        day_part_http::fetch_limited_with_progress_future(req, 16 * 1024 * 1024, progress)
-            .await
-            .map_err(FeedError::Http)?;
+    let response = transport::get(
+        fetch_url,
+        "application/atom+xml, application/rss+xml, application/xml;q=0.9, */*;q=0.8",
+        validators,
+        progress,
+    )
+    .await
+    .map_err(FeedError::Http)?;
     if response.status != 200 {
         return process_response(response, base_url, validators, fingerprint);
     }

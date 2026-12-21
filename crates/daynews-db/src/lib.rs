@@ -534,6 +534,15 @@ impl Db {
         // articles they occur in. Created here, on the writable connection, because the
         // database worker answers reads on a read-only one.
         db.container.try_with_connection(|conn| {
+            // Older builds could defer these feeds for a day. Reconsider them at the
+            // next automatic poll. Keep the publisher's Retry-After and the original
+            // subscription key. New checks replace these legacy strings with codes.
+            conn.execute(
+                "UPDATE feeds SET next_poll_at=0 WHERE sync_account IS NULL
+                 AND next_poll_at>0 AND (last_error LIKE '%App Transport Security%'
+                 OR last_error='network error: Dns')",
+                &[],
+            )?;
             conn.execute_batch(
                 "CREATE TABLE IF NOT EXISTS background_feed_attempts(
                 feed INTEGER PRIMARY KEY REFERENCES feeds(id) ON DELETE CASCADE,
@@ -912,7 +921,13 @@ impl Db {
         if let Some(feed) = self.container.get::<Feed>(id) {
             let failures = feed.poll_failures().peek().saturating_add(1);
             feed.poll_failures().write(failures);
-            let delay = (1800_i64 * (1_i64 << failures.min(6))).min(86400);
+            // DNS failures often affect every publisher during a brief network change.
+            // Give them a short, bounded retry instead of an hour-to-day publisher penalty.
+            let delay = if message == "http.dns" {
+                (30_i64 << failures.min(5)).min(900)
+            } else {
+                (1800_i64 << failures.min(6)).min(86400)
+            };
             feed.next_poll_at().write(Some(
                 now()
                     .saturating_add(delay)

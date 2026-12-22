@@ -17,7 +17,7 @@ pub fn group() -> Group {
     // Keep the existing route for bookmarks and scripts. Sections are constructed in the
     // preferences page’s scope, so its password draft is released when the user leaves.
     Group::new("accounts", res::str::dav_settings_title())
-        .icon(res::vectors::manage_accounts)
+        .icon(res::vectors::arrow_triangle_2_circlepath.symbol())
         .sections_with(|| day::reactive::untrack(sections))
 }
 

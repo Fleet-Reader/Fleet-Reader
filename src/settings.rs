@@ -201,7 +201,7 @@ fn articles_group() -> Group {
         (n, label)
     });
     let group = Group::new("articles", res::str::settings_articles())
-        .icon(res::vectors::dashboard_all)
+        .icon(res::vectors::newspaper.symbol())
         .row(
             rows::toggle(&crate::badges::ENABLED, res::str::badge_setting())
                 .id(day::id!(badge_setting)),
@@ -302,7 +302,7 @@ fn reader_group() -> Group {
     let editable = Signal::global(!INCOGNITO.get_untracked());
     day::reactive::Scope::root().enter(|| INCOGNITO.watch(move |private| editable.set(!private)));
     Group::new("reader", res::str::settings_reader())
-        .icon(crate::res::vectors::doc.symbol())
+        .icon(res::vectors::doc_text.symbol())
         .section(
             Section::new()
                 .row(
@@ -393,7 +393,7 @@ pub static YOUTUBE_AUTO: Pref<bool> = Pref::new("news.extensions.youtube.auto", 
 fn extensions_group() -> Group {
     let inline = crate::extensions::inline_available();
     Group::new("extensions", res::str::settings_extensions())
-        .icon(crate::res::vectors::play_fill.symbol())
+        .icon(res::vectors::puzzlepiece_extension.symbol())
         .section(
             Section::new()
                 .title(res::str::extension_youtube())
@@ -469,7 +469,7 @@ fn browser_group() -> Group {
         privacy = privacy.footer(res::str::site_private_unsupported());
     }
     Group::new("browser", res::str::settings_browser())
-        .icon(res::vectors::open_browser)
+        .icon(res::vectors::globe.symbol())
         .section(links)
         .section(privacy)
 }
@@ -487,7 +487,7 @@ fn feeds_group(pruned: Signal<usize>) -> Group {
         (days, label)
     });
     Group::new("feeds", res::str::settings_feeds())
-        .icon(crate::res::vectors::arrow_clockwise.symbol())
+        .icon(res::vectors::antenna_radiowaves_left_and_right.symbol())
         .section(
             Section::new().row(
                 rows::toggle(&UNREAD_FEEDS_ONLY, res::str::show_unread_feeds_only())

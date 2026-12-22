@@ -186,7 +186,7 @@ pub fn log_with_actions(
     let rows = list(items(move || visible.get(), |e: &Entry| e.id), |slot| {
         list_item(move || slot.field(|e| e.headline.clone()))
             .subtitle(move || slot.field(|e| e.context.clone()))
-            .symbol(Symbol::CircleFilled)
+            .symbol(crate::res::vectors::circle_fill.symbol())
             .icon_tint(move || slot.field(|e| e.level.tint()))
     })
     .on_select(move |id| {

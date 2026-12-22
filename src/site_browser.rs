@@ -394,7 +394,7 @@ pub fn browser_cover() -> impl Piece {
                 address.get_untracked()
             }
         };
-        let icon_button = |label: fn() -> day::LocalizedText, symbol: Symbol| {
+        let icon_button = |label: fn() -> day::LocalizedText, symbol: day::ImageName| {
             button(label()).icon(symbol).icon_only().plain()
         };
         column((
@@ -444,14 +444,20 @@ pub fn browser_cover() -> impl Piece {
                 .id(day::id!(site_browser_web))
                 .grow(Dimension::Both),
             row((
-                icon_button(res::str::site_browser_back, Symbol::Back)
-                    .enabled(move || page.with(|p| p.can_go_back))
-                    .action(move || back.notify())
-                    .id(day::id!(site_browser_back)),
-                icon_button(res::str::site_browser_forward, Symbol::Forward)
-                    .enabled(move || page.with(|p| p.can_go_forward))
-                    .action(move || forward.notify())
-                    .id(day::id!(site_browser_forward)),
+                icon_button(
+                    res::str::site_browser_back,
+                    crate::res::vectors::chevron_backward.symbol(),
+                )
+                .enabled(move || page.with(|p| p.can_go_back))
+                .action(move || back.notify())
+                .id(day::id!(site_browser_back)),
+                icon_button(
+                    res::str::site_browser_forward,
+                    crate::res::vectors::chevron_forward.symbol(),
+                )
+                .enabled(move || page.with(|p| p.can_go_forward))
+                .action(move || forward.notify())
+                .id(day::id!(site_browser_forward)),
                 spacer().grow(Dimension::Width),
             ))
             .spacing(Space::M)

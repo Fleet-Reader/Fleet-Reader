@@ -94,13 +94,13 @@ pub fn feed_items(list_shown: Signal<bool>) -> Vec<ToolbarEntry> {
 
 fn new_feed_item() -> ToolbarEntry {
     toolbar_button(day::id!(new_feed), res::str::menu_new_feed())
-        .icon(Symbol::Add)
+        .icon(crate::res::vectors::plus.symbol())
         .action(crate::subscriptions::begin_new_feed)
 }
 
 fn settings_item() -> ToolbarEntry {
     toolbar_button(day::id!(settings), res::str::nav_settings())
-        .icon(Symbol::Settings)
+        .icon(crate::res::vectors::gearshape.symbol())
         .action(|| {
             day_piece_settings::open();
         })
@@ -124,14 +124,14 @@ pub fn article_items(article: daynews_core::StoredArticle) -> Vec<ToolbarEntry> 
     let read_item = if cfg!(feature = "uikit") {
         let button = toolbar_button(day::id!(read), read_label);
         let button = if read {
-            button.icon(Symbol::Circle)
+            button.icon(crate::res::vectors::circle.symbol())
         } else {
             button.image(res::vectors::article_unread)
         };
         button.action(move || daynews_core::toggle_read(id))
     } else {
         toolbar_toggle(day::id!(read), read_label, read_state)
-            .icon(Symbol::CircleFilled)
+            .icon(crate::res::vectors::circle_fill.symbol())
             .action(move || daynews_core::set_read(id, read_state.get_untracked()))
     }
     .placement(ToolbarPlacement::Primary);
@@ -148,7 +148,7 @@ pub fn article_items(article: daynews_core::StoredArticle) -> Vec<ToolbarEntry> 
             },
             star_state,
         )
-        .icon(Symbol::Star)
+        .icon(crate::res::vectors::star.symbol())
         .action(move || daynews_core::set_starred(id, star_state.get_untracked())),
         read_item,
         crate::commands::open_in_browser().toolbar_item(),
@@ -203,7 +203,7 @@ pub fn list_items() -> Vec<ToolbarEntry> {
         if let daynews_db::Scope::Feed(id) = daynews_core::scene().scope.get() {
             items.push(
                 toolbar_button(day::id!(timeline_feed_info), res::str::dashboard_show())
-                    .icon(Symbol::Info)
+                    .icon(crate::res::vectors::info_circle.symbol())
                     .action(move || crate::site_browser::show_feed_dashboard(id))
                     .placement(ToolbarPlacement::Primary),
             );

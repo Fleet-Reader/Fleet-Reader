@@ -148,7 +148,7 @@ pub fn install() -> Prefs {
     #[cfg(all(not(target_arch = "wasm32"), not(feature = "experimental-webdav")))]
     let prefs = prefs.group(
         Group::new("activity", res::str::activity_log())
-            .icon(Symbol::History)
+            .icon(crate::res::vectors::clock_arrow_circlepath.symbol())
             .section(Section::new().row(crate::activity::button_row())),
     );
     #[cfg(all(feature = "experimental-webdav", not(target_arch = "wasm32")))]
@@ -302,7 +302,7 @@ fn reader_group() -> Group {
     let editable = Signal::global(!INCOGNITO.get_untracked());
     day::reactive::Scope::root().enter(|| INCOGNITO.watch(move |private| editable.set(!private)));
     Group::new("reader", res::str::settings_reader())
-        .icon(Symbol::Document)
+        .icon(crate::res::vectors::doc.symbol())
         .section(
             Section::new()
                 .row(
@@ -393,7 +393,7 @@ pub static YOUTUBE_AUTO: Pref<bool> = Pref::new("news.extensions.youtube.auto", 
 fn extensions_group() -> Group {
     let inline = crate::extensions::inline_available();
     Group::new("extensions", res::str::settings_extensions())
-        .icon(Symbol::Play)
+        .icon(crate::res::vectors::play_fill.symbol())
         .section(
             Section::new()
                 .title(res::str::extension_youtube())
@@ -487,7 +487,7 @@ fn feeds_group(pruned: Signal<usize>) -> Group {
         (days, label)
     });
     Group::new("feeds", res::str::settings_feeds())
-        .icon(Symbol::Refresh)
+        .icon(crate::res::vectors::arrow_clockwise.symbol())
         .section(
             Section::new().row(
                 rows::toggle(&UNREAD_FEEDS_ONLY, res::str::show_unread_feeds_only())

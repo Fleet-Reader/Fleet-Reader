@@ -25,7 +25,7 @@ pub(crate) fn refresh_now() {
 
 pub(crate) fn refresh() -> Command {
     Command::new(day::id!(refresh), res::str::refresh_action(), refresh_now)
-        .icon(Symbol::Refresh)
+        .icon(crate::res::vectors::arrow_clockwise.symbol())
         .shortcut(Shortcut::primary("r"))
         .enabled(|| !refreshing())
 }
@@ -36,7 +36,7 @@ pub(crate) fn mark_all_read() -> Command {
             confirm_mark_all_read(scene.scope.get_untracked());
         }
     })
-    .icon(Symbol::Check)
+    .icon(crate::res::vectors::checkmark.symbol())
     .shortcut(Shortcut::primary("k"))
     .enabled(|| daynews_core::try_scene().is_some_and(|sc| sc.scope_unread.get() > 0))
 }
@@ -157,7 +157,11 @@ pub(crate) fn navigate_article(forward: bool) -> Command {
         },
         move || open_adjacent_article(forward),
     )
-    .icon(if forward { Symbol::Down } else { Symbol::Up })
+    .icon(if forward {
+        crate::res::vectors::chevron_down.symbol()
+    } else {
+        crate::res::vectors::chevron_up.symbol()
+    })
     .shortcut(Shortcut::primary(if forward { "]" } else { "[" }))
     .enabled(move || adjacent_article(forward).is_some())
 }
@@ -172,7 +176,7 @@ pub(crate) fn copy_article_link() -> Command {
             }
         },
     )
-    .icon(Symbol::Copy)
+    .icon(crate::res::vectors::doc_on_doc.symbol())
     .shortcut(Shortcut::primary("c").shift())
     .enabled(|| displayed_link().is_some())
 }
@@ -218,7 +222,7 @@ pub(crate) fn dashboard() -> Command {
             });
         }
     })
-    .icon(Symbol::Info)
+    .icon(crate::res::vectors::info_circle.symbol())
 }
 
 pub(crate) fn group_by_feeds() -> Command {
@@ -227,7 +231,7 @@ pub(crate) fn group_by_feeds() -> Command {
         res::str::group_by_feeds(),
         crate::feed_list::toggle_grouping,
     )
-    .icon(Symbol::Filter)
+    .icon(crate::res::vectors::line_3_horizontal_decrease.symbol())
     .checked(|| daynews_core::state().group_by_feed.get())
 }
 
@@ -254,7 +258,7 @@ pub(crate) fn reader_view() -> Command {
             view.toggle(scene);
         }
     })
-    .icon(Symbol::Document)
+    .icon(crate::res::vectors::doc.symbol())
     .shortcut(full_content_shortcut())
     .checked(|| crate::reader_view::ReaderView::current().is_some_and(|view| view.active.get()))
     .enabled(|| {

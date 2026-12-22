@@ -541,9 +541,9 @@ fn timeline_rows(
                     // The glyph speaks the dot language: marking read removes the dot (an
                     // outlined circle), marking unread restores it (filled).
                     let symbol = if read {
-                        Symbol::CircleFilled
+                        crate::res::vectors::circle_fill.symbol()
                     } else {
-                        Symbol::Circle
+                        crate::res::vectors::circle.symbol()
                     };
                     vec![
                         swipe_action(text)
@@ -566,7 +566,7 @@ fn timeline_rows(
                     };
                     vec![
                         swipe_action(text)
-                            .symbol(Symbol::Star)
+                            .symbol(crate::res::vectors::star.symbol())
                             .tint(theme::STAR)
                             .action(move || daynews_core::set_starred(id, !starred)),
                     ]

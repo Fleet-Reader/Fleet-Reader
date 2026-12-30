@@ -96,6 +96,8 @@ fn sections() -> Vec<Section> {
             server_section: res::str::dav_info_title(),
             account_section: res::str::dav_account_section(),
             help: res::str::dav_description(),
+            manual_networks: res::str::dav_manual_limited_networks(),
+            manual_networks_note: res::str::dav_manual_limited_networks_note(),
             fields: Labels {
                 endpoint: res::str::dav_endpoint(),
                 folder: res::str::dav_app_folder(),
@@ -216,4 +218,15 @@ fn advanced(space_id: Signal<String>, reqwest: Signal<bool>) -> impl Piece {
         .align(HAlign::Leading)
         .grow(Dimension::Width)
     })
+}
+
+#[cfg(test)]
+#[test]
+fn shared_network_setting_matches_sync_client() {
+    use day_piece_webdav_settings::activity::MANUAL_LIMITED_NETWORKS as shared;
+    day_piece_settings::install_store(day_piece_settings::MemoryStore::default());
+    assert_eq!(shared.key(), webdav::MANUAL_LIMITED_NETWORKS.key());
+    assert!(shared.default());
+    shared.set(false);
+    assert!(!webdav::MANUAL_LIMITED_NETWORKS.get_untracked());
 }

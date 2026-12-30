@@ -288,10 +288,14 @@ anchor. The image command opens the displayed image. A menu selection carries th
 source document URL, so the reader can check the article ID and its owning window
 before opening anything.
 
-With in-app browsing selected, Fleet opens a new webview window on multi-window
-hosts or the originating reader's browser cover on single-window hosts. Both use
-the feed's browsing profile. External and private-browsing settings use the
-configured browser. The labels describe the destination available on each host.
+Open Link in Browser sends the link to the system default browser. On the web,
+the browser opens a new tab or window. Ordinary link clicks still follow the
+reader's browser preference.
+
+With in-app browsing selected, the image command opens a new webview window
+on multi-window hosts or the originating reader's browser cover on single-window
+hosts. Both use the feed's browsing profile. External and private-browsing
+settings send images to the configured browser.
 
 Image downloads use the originating renderer. On iOS, Fleet stages the file for the
 Files exporter. Other managed downloads use the standard Downloads destination.
@@ -1037,6 +1041,11 @@ alternative transport, pause/resume, and disconnect actions. A native informatio
 dialog explains scope and storage limitations. All presentation strings use
 generated localization accessors; account status remains visible during recovery.
 
+The shared WebDAV account sections include the device-local **Allow limited networks** switch, enabled by default. Sync Now
+and manual publisher refreshes can use expensive and constrained paths, including
+cellular, personal hotspots and Low Data Mode. Changing the switch takes effect on
+the next pass. Scheduled, background and exit sync keep the default restrictions.
+Account verification retains its separate permission to use limited networks.
 
 ### WebDAV collection records (application revision 2)
 

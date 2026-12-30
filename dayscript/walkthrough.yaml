@@ -91,8 +91,11 @@ flow:
   # off the list although its arm exists: CI's Oniro image is x86_64 and its ArkWeb ships
   # arm64-only native libraries, so the web engine never loads there and an eval waits forever
   # (docs/harmonyos.md); the view itself exists, which the assertion above still proves.
+  # This is the script's first reader load, so it also starts the web engine. On a busy CI
+  # simulator that took 7.7 seconds, longer than the default wait.
   - web_eval:
       id: reader_web
+      timeout_secs: 30
       script: "document.getElementById('reader-title') ? 'reader-ok' : 'no-title'"
       text: "reader-ok"
       only_on: [macos-appkit, ios-uikit, macos-qt, android-material]

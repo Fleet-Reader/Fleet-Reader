@@ -28,6 +28,17 @@ See the [releases](https://github.com/Fleet-Reader/Fleet-Reader/releases) for do
 Built with [Day](https://daybrite.dev). Fleet Reader is open source under the
 [GNU General Public License, version 2 or later](LICENSE.txt).
 
+## Opening feed links
+
+Choose Fleet Reader as your system’s handler for `feed:` links. Opening
+`feed://example.org/feed.xml` brings up **New Feed** with the address filled in.
+Choose **Verify** to preview the feed, then **Subscribe** to add it. You can cancel
+without changing your subscriptions.
+
+Fleet Reader also accepts `feeds:`, `rss:`, `atom:` and `web+feed:`. An explicit
+HTTP or HTTPS address inside a feed link takes precedence. Installed web apps
+can register `web+feed:` in browsers that support protocol handlers.
+
 ## Recommended feeds
 
 The feeds a new reader is offered are not compiled in. They are the list in
@@ -80,6 +91,10 @@ Select a color-coded entry to inspect its details. The log keeps up to 1,000 ent
 **Automatic sync interval** defaults to 15 minutes on each device. Choose 1, 5, 15, 30 or 60
 minutes in Sync settings. Feed refreshes, local edits and background wakes share this
 interval and respect longer server retry delays. **Sync Now** starts a pass immediately.
+
+**Allow limited networks** in Sync settings defaults to on for each device. It allows
+**Sync Now** and manual refreshes to sync over cellular, personal hotspots and Low Data
+Mode. Scheduled and background sync wait for an unrestricted connection.
 
 On iOS, open Fleet Reader once while unlocked after upgrading so it can update the
 Keychain protection for an existing WebDAV password. After a restart, unlock the device once

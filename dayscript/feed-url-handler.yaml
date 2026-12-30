@@ -2,7 +2,19 @@
 name: feed-url-handler
 description: External feed URL opens the same verification sheet, previews before committing, and rejects unsafe protocols.
 flow:
-  - open_url: { url: 'feed:http://127.0.0.1:28763/direct.xml' }
+  # Synthetic addresses. Opening a link must not fetch it or add a subscription.
+  - open_url: { url: 'feed://example.org/feed.xml' }
+  - wait_for: { id: feed_url }
+  - assert_text: { id: feed_url, text: 'http://example.org/feed.xml' }
+  - assert_native: { id: feed_subscribe, enabled: false }
+  - tap: { id: feed_cancel }
+  - assert_hidden: { id: feed_url }
+  - assert_hidden: { id: article_row:0 }
+  - open_url: { url: 'feed://https://example.org/feed.xml?q=a%26b' }
+  - wait_for: { id: feed_url }
+  - assert_text: { id: feed_url, text: 'https://example.org/feed.xml?q=a%26b' }
+  - tap: { id: feed_cancel }
+  - open_url: { url: 'feed://127.0.0.1:28763/direct.xml' }
   - wait_for: { id: feed_url }
   - assert_text: { id: feed_url, text: 'http://127.0.0.1:28763/direct.xml' }
   - tap: { id: feed_verify }
@@ -10,13 +22,15 @@ flow:
   - assert_text: { id: feed_verification_status, key: subscribe_preview_ready, args: { count: 1 } }
   - screenshot: feed-verification-preview
   # No subscription until explicit confirmation.
-  - assert_hidden: { id: "sidebar:header%3Afeeds" }
+  - assert_hidden: { id: article_row:0 }
   - tap: { id: feed_subscribe }
   - wait_for: { id: article_row:0 }
-  - assert_text: { id: "sidebar:header%3Afeeds", contains: "(1)" }
+  - assert_text: { id: "sidebar:header%3Afeeds", contains: "(1)", skip_on: [ios-uikit, android-material, harmony-arkui, macos-appkit] }
+  - assert_text: { id: article_row:0, contains: "Fixture Direct article", only_on: [ios-uikit, android-material, harmony-arkui, macos-appkit] }
   - open_url: { url: 'feed:javascript:alert(1)' }
   - wait_for: { id: feed_url }
   - tap: { id: feed_verify }
   - assert_text: { id: feed_verification_status, key: subscribe_failed }
   - tap: { id: feed_cancel }
-  - assert_text: { id: "sidebar:header%3Afeeds", contains: "(1)" }
+  - assert_text: { id: "sidebar:header%3Afeeds", contains: "(1)", skip_on: [ios-uikit, android-material, harmony-arkui, macos-appkit] }
+  - assert_text: { id: article_row:0, contains: "Fixture Direct article", only_on: [ios-uikit, android-material, harmony-arkui, macos-appkit] }

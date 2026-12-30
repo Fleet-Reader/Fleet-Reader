@@ -3,18 +3,22 @@
 use crate::{reader_view::ReaderView, res, site_browser};
 use day::prelude::*;
 use day_piece_webview::{
-    DownloadEvent, DownloadRequest, DownloadResponder, WebMenuItem, WebMenuTarget, WebView,
+    DownloadEvent, DownloadRequest, DownloadResponder, WebMenuAction, WebMenuItem, WebMenuTarget,
+    WebView,
 };
 use daynews_core::NewsScene;
 
+const OPEN_LINK: &str = "open-link";
+const OPEN_IMAGE: &str = "open-image";
+
 #[derive(Clone, Copy)]
-enum Destination {
+enum ImageDestination {
     External,
     Window,
     Cover,
 }
 
-impl Destination {
+impl ImageDestination {
     fn current() -> Self {
         if !site_browser::can_browse() || !crate::settings::BROWSER.get_untracked().is_empty() {
             Self::External
@@ -28,21 +32,20 @@ impl Destination {
 
 pub(crate) fn article_menu(web: WebView, scene: NewsScene, view: ReaderView) -> WebView {
     let owner = site_browser::Browser::ambient();
-    let destination = Destination::current();
-    let (link, image) = match destination {
-        Destination::External => (
-            res::str::reader_menu_link_browser(),
-            res::str::reader_menu_image_browser(),
-        ),
-        Destination::Window => (
-            res::str::reader_menu_link_window(),
-            res::str::reader_menu_image_window(),
-        ),
-        Destination::Cover => (res::str::reader_menu_link(), res::str::reader_menu_image()),
+    let destination = ImageDestination::current();
+    let image = match destination {
+        ImageDestination::External => res::str::reader_menu_image_browser(),
+        ImageDestination::Window => res::str::reader_menu_image_window(),
+        ImageDestination::Cover => res::str::reader_menu_image(),
     };
     let entries = [
-        WebMenuItem::new("open-link", link.format(), WebMenuTarget::Link).browser_on_web(),
-        WebMenuItem::new("open-image", image.format(), WebMenuTarget::Image).browser_on_web(),
+        WebMenuItem::new(
+            OPEN_LINK,
+            res::str::reader_menu_link_browser().format(),
+            WebMenuTarget::Link,
+        )
+        .browser_on_web(),
+        WebMenuItem::new(OPEN_IMAGE, image.format(), WebMenuTarget::Image).browser_on_web(),
         WebMenuItem::new(
             "download-image",
             res::str::reader_menu_download_image().format(),
@@ -56,18 +59,13 @@ pub(crate) fn article_menu(web: WebView, scene: NewsScene, view: ReaderView) -> 
         else {
             return;
         };
-        if !view.visible.get_untracked()
-            || scene.selected.get_untracked() != Some(article)
-            || source_article(&action.document) != Some(article)
-            || crate::extraction::web_url(&action.url).is_none()
-        {
+        if !view.visible.get_untracked() || scene.selected.get_untracked() != Some(article) {
             return;
         }
-        let url = action.url.clone();
-        match destination {
-            Destination::External => crate::settings::open_link(&url),
-            Destination::Cover => owner.show(url, Some(feed)),
-            Destination::Window => {
+        dispatch(action, article, |url| match destination {
+            ImageDestination::External => crate::settings::open_link(&url),
+            ImageDestination::Cover => owner.show(url, Some(feed)),
+            ImageDestination::Window => {
                 let profile = site_browser::profile(feed);
                 day::open_window(crate::window(), move || {
                     day_piece_webview::web_view(Signal::new(url))
@@ -76,9 +74,23 @@ pub(crate) fn article_menu(web: WebView, scene: NewsScene, view: ReaderView) -> 
                         .grow(Dimension::Both)
                 });
             }
-        }
+        });
     })
     .on_download(save_image)
+}
+
+fn dispatch(action: &WebMenuAction, article: u64, open_image: impl FnOnce(String)) {
+    if source_article(&action.document) != Some(article)
+        || crate::extraction::web_url(&action.url).is_none()
+    {
+        return;
+    }
+    match action.id.as_str() {
+        // This explicit command always uses the system browser, even for in-app browsing.
+        OPEN_LINK => open_url(&action.url),
+        OPEN_IMAGE => open_image(action.url.clone()),
+        _ => {}
+    }
 }
 
 fn source_article(document: &str) -> Option<u64> {
@@ -147,4 +159,34 @@ fn stage_image_for_export(id: u64, name: String, reply: DownloadResponder) {
         }
         DownloadEvent::Progress { .. } => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use day_core::conformance::{opened_urls, set_intercepting_urls};
+
+    #[test]
+    fn only_current_article_links_open_the_system_browser() {
+        // Synthetic reader document and linked image.
+        let mut action = WebMenuAction {
+            id: OPEN_LINK.into(),
+            document: "https://reader.example/reader.html?article=7".into(),
+            url: "https://publisher.example/story?q=a%26b#section".into(),
+        };
+        set_intercepting_urls(true);
+        dispatch(&action, 7, |_| panic!("link opened in the image viewer"));
+        dispatch(&action, 8, |_| panic!("stale document"));
+        let link = action.url.clone();
+        action.url = "javascript:alert(1)".into();
+        dispatch(&action, 7, |_| panic!("non-web URL"));
+        action.id = OPEN_IMAGE.into();
+        action.url = "https://publisher.example/photo.jpg".into();
+        let mut image = None;
+        dispatch(&action, 7, |url| image = Some(url));
+        let opened = opened_urls();
+        set_intercepting_urls(false);
+        assert_eq!(opened, [link]);
+        assert_eq!(image, Some(action.url));
+    }
 }

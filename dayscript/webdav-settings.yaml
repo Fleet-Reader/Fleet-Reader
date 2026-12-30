@@ -19,6 +19,8 @@ flow:
   # UIKit's native settings table manages scrolling without a Day Scroll ancestor.
   - scroll_to: { id: dav_connect, skip_on: [ios-uikit] }
   - assert_visible: { id: dav_connect }
+  - scroll_to: { id: dav_manual_limited_networks, skip_on: [ios-uikit] }
+  - assert_visible: { id: dav_manual_limited_networks }
   - scroll_to: { id: dav_sync_interval, skip_on: [ios-uikit] }
   - assert_visible: { id: dav_sync_interval }
   - scroll_to: { id: dav_advanced, skip_on: [ios-uikit] }

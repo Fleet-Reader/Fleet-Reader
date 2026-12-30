@@ -4,23 +4,59 @@
 use crate::theme;
 use day::prelude::*;
 
+fn feed_parts(input: &str) -> Option<(&str, &str)> {
+    input.trim().split_once(':').filter(|(scheme, _)| {
+        ["feed", "feeds", "rss", "atom", "web+feed"]
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(scheme))
+    })
+}
+
 fn subscription_url(input: &str) -> Option<String> {
-    let input = input.trim();
+    // Publishers use both feed:https://host and feed://https://host. Unwrap once,
+    // before parsing the inner address, so the transport never becomes the host.
+    let (address, default_scheme) = match feed_parts(input) {
+        Some((scheme, rest)) => {
+            let default = if scheme.eq_ignore_ascii_case("feeds") {
+                "https"
+            } else if scheme.eq_ignore_ascii_case("feed") || rest.starts_with("//") {
+                "http"
+            } else {
+                "https"
+            };
+            (rest.strip_prefix("//").unwrap_or(rest), default)
+        }
+        None => (input.trim(), "https"),
+    };
+    if address.is_empty() || address.starts_with(['/', '\\']) {
+        return None;
+    }
     // A bare hostname with a port can parse as an opaque URL scheme. Preserve that input
     // convenience while rejecting actual non-web protocols and embedded credentials.
-    let bare_port = input.split_once(':').is_some_and(|(_, rest)| {
-        rest.split('/')
+    let bare_port = address.split_once(':').is_some_and(|(_, rest)| {
+        rest.split(['/', '?', '#'])
             .next()
             .is_some_and(|port| port.parse::<u16>().is_ok())
     });
-    if url::Url::parse(input).is_ok()
-        && daynews_feed::discovery::web_url(input).is_none()
-        && !bare_port
+    if !bare_port
+        && !matches!(
+            url::Url::parse(address),
+            Err(url::ParseError::RelativeUrlWithoutBase)
+        )
     {
-        return None;
+        return daynews_feed::discovery::web_url(address).map(|u| u.to_string());
     }
-    daynews_feed::discovery::web_url(&daynews_core::normalize_feed_url(input))
+    daynews_feed::discovery::web_url(&format!("{default_scheme}://{address}"))
         .map(|u| u.to_string())
+}
+
+/// Only the manual entry field accepts an unprefixed hostname.
+fn incoming_url(input: &str) -> Option<String> {
+    if feed_parts(input).is_some() {
+        subscription_url(input)
+    } else {
+        daynews_feed::discovery::web_url(input).map(|u| u.to_string())
+    }
 }
 
 /// Window-owned subscription sheet shared by File > New Feed and URL activation.
@@ -178,41 +214,10 @@ async fn clipboard_feed_url(
     };
     result
         .and_then(|r| String::from_utf8(r.bytes.as_ref().clone()).ok())
-        .and_then(|s| {
-            incoming_url(&s)
-                .or_else(|| daynews_feed::discovery::web_url(s.trim()).map(|u| u.to_string()))
-        })
+        .and_then(|s| incoming_url(&s))
         .unwrap_or_default()
 }
-fn is_feed_scheme(input: &str) -> bool {
-    input.split_once(':').is_some_and(|(scheme, _)| {
-        ["feed", "feeds", "rss", "atom", "web+feed"]
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case(scheme))
-    })
-}
-fn incoming_url(input: &str) -> Option<String> {
-    let (scheme, rest) = input.split_once(':')?;
-    if !["feed", "feeds", "rss", "atom", "web+feed"]
-        .iter()
-        .any(|s| scheme.eq_ignore_ascii_case(s))
-    {
-        return None;
-    }
-    let candidate = if rest.starts_with("//") {
-        format!(
-            "{}:{rest}",
-            if scheme.eq_ignore_ascii_case("feeds") {
-                "https"
-            } else {
-                "http"
-            }
-        )
-    } else {
-        rest.to_owned()
-    };
-    subscription_url(&candidate)
-}
+
 async fn verify_url(input: &str) -> Result<(String, daynews_feed::FeedUpdate), ()> {
     if input.starts_with("asset:") {
         let feed = daynews_core::preview_feed(input).await.map_err(|_| ())?;
@@ -221,9 +226,7 @@ async fn verify_url(input: &str) -> Result<(String, daynews_feed::FeedUpdate), (
             daynews_feed::FeedUpdate::Modified(feed, Default::default(), None),
         ));
     }
-    let normalized = incoming_url(input)
-        .or_else(|| subscription_url(input))
-        .ok_or(())?;
+    let normalized = subscription_url(input).ok_or(())?;
     let discovered = daynews_feed::discovery::discover(&normalized)
         .await
         .map_err(|_| ())?;
@@ -272,12 +275,10 @@ async fn verify_url(input: &str) -> Result<(String, daynews_feed::FeedUpdate), (
 pub fn subscription_sheet() -> impl Piece {
     let sheet = SubscriptionSheet::ambient();
     day::on_open_url(move |url| {
-        if let Some(url) = incoming_url(url)
-            .or_else(|| daynews_feed::discovery::web_url(url).map(|u| u.to_string()))
-        {
+        if let Some(url) = incoming_url(url) {
             sheet.open.set(Some(url));
             true
-        } else if is_feed_scheme(url) {
+        } else if feed_parts(url).is_some() {
             sheet.open.set(Some(url.to_owned()));
             true
         } else {
@@ -694,6 +695,21 @@ mod tests {
                 "feed:https://fixture.example/rss?q=a%26b",
                 "https://fixture.example/rss?q=a%26b",
             ),
+            ("feed://example.org/feed.xml", "http://example.org/feed.xml"),
+            ("feed:fixture.example", "http://fixture.example/"),
+            ("feeds:fixture.example", "https://fixture.example/"),
+            (
+                "feed://localhost:28763/direct.xml",
+                "http://localhost:28763/direct.xml",
+            ),
+            (
+                " FEED://HTTPS://fixture.example:8443/a%2Fb?q=a%26b#one ",
+                "https://fixture.example:8443/a%2Fb?q=a%26b#one",
+            ),
+            (
+                "feeds://http://fixture.example/rss",
+                "http://fixture.example/rss",
+            ),
             ("feed://fixture.example/rss", "http://fixture.example/rss"),
             (
                 "feeds://fixture.example/atom",
@@ -711,7 +727,14 @@ mod tests {
             assert_eq!(super::incoming_url(input).as_deref(), Some(expected));
         }
         for bad in [
+            "feed:",
+            "feed://",
+            "feed:///feed.xml",
+            "feed://https://",
             "feed:javascript:alert(1)",
+            "feed://file:///tmp/feed",
+            "feed://https://user:pass@fixture.example/",
+            "fixture.example/feed",
             "feed:https://user:pass@fixture.example/",
             "unknown:https://fixture.example/",
         ] {

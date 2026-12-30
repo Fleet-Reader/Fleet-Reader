@@ -171,7 +171,20 @@ fn make_client(
             .build(),
     ))
 }
-fn enrollment_policy() -> Policy {
+/// Same per-device preference as day-piece-webdav-settings. Manual passes can run
+/// before the settings view has ever been opened.
+pub static MANUAL_LIMITED_NETWORKS: day_part_preferences::Pref<bool> =
+    day_part_preferences::Pref::new("webdav.sync.manual_limited_networks", || true);
+
+fn sync_policy(manual: bool) -> Policy {
+    if manual && MANUAL_LIMITED_NETWORKS.get_untracked() {
+        unrestricted_policy()
+    } else {
+        Policy::default()
+    }
+}
+
+fn unrestricted_policy() -> Policy {
     Policy {
         allow_expensive: true,
         allow_constrained: true,
@@ -198,7 +211,11 @@ async fn check_setup(client: &WebDavStore, create: bool) -> Result<(), DbError> 
 }
 // Local writes depend on a validated replica and its journal, never server credentials.
 // An iOS background launch may be unable to read Keychain until a later unlock.
-async fn sync_client(config: Config, replica: &Replica) -> Result<WebDavStore, DbError> {
+async fn sync_client(
+    config: Config,
+    replica: &Replica,
+    policy: Policy,
+) -> Result<WebDavStore, DbError> {
     let id = config
         .identity
         .as_ref()
@@ -212,7 +229,7 @@ async fn sync_client(config: Config, replica: &Replica) -> Result<WebDavStore, D
         config.username,
         secret.password.to_string(),
         config.reqwest,
-        Policy::default(),
+        policy,
     )
     .map_err(|_| DbError::driver("config.invalid"))
 }
@@ -528,9 +545,11 @@ pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Res
     };
     crate::activity::record(operation, "", "started", "");
     let reqwest = config.reqwest;
-    let client = sync_client(config, &replica).await.inspect_err(|e| {
-        crate::activity::record(operation, "", "error", &crate::activity::database_detail(e))
-    })?;
+    let client = sync_client(config, &replica, sync_policy(false))
+        .await
+        .inspect_err(|e| {
+            crate::activity::record(operation, "", "error", &crate::activity::database_detail(e))
+        })?;
     let journal = diagnostics::Journal::begin(path, false, reqwest).await;
     let recording = diagnostics::RecordingStore::new(&client);
     // Leave remote cleanup to foreground passes. A short wake is for reading and
@@ -599,7 +618,7 @@ pub fn update_credentials(username: String, password: String, reqwest: bool) {
                 username.clone(),
                 password.to_string(),
                 reqwest,
-                enrollment_policy(),
+                unrestricted_policy(),
             )?;
             check_setup(&client, false).await?;
             config.username = username;
@@ -654,7 +673,7 @@ pub fn prepare(
                 username.clone(),
                 password.to_string(),
                 reqwest,
-                enrollment_policy(),
+                unrestricted_policy(),
             )?;
             check_setup(&client, !folder.is_empty()).await?;
             let seed = space_id.is_none();
@@ -867,7 +886,8 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
                 }
             }
         }
-        let client = async { sync_client(read_config()?, &r).await }.await;
+        let manual = MANUAL.with(Cell::get);
+        let client = async { sync_client(read_config()?, &r, sync_policy(manual)).await }.await;
         let c = match client {
             Ok(client) => client,
             Err(error) => {
@@ -901,8 +921,7 @@ fn start_sync(manual: bool) -> Option<Shared<LocalBoxFuture<'static, bool>>> {
                 return false;
             }
         };
-        let journal =
-            diagnostics::Journal::begin(diagnostic_path, MANUAL.with(Cell::get), reqwest).await;
+        let journal = diagnostics::Journal::begin(diagnostic_path, manual, reqwest).await;
         let before = refresh::active_feeds(&r.worker()).await;
         let recording = diagnostics::RecordingStore::new(&c);
         let result = progress::run(&r, &recording).await;
@@ -1141,6 +1160,60 @@ fn sync_directory(path: &std::path::Path) -> Result<(), DbError> {
 mod retry_tests {
     use super::*;
     #[test]
+    fn manual_sync_can_reach_webdav_on_a_constrained_cellular_path() {
+        use daynews_db::webdav::day_sync_webdav::webdav::ResourcePath;
+        use http::simulation::{Conditions, Reply, Simulation};
+
+        // Synthetic transport reproducing the two iOS network flags without contacting a server.
+        day_part_preferences::install_store(day_part_preferences::MemoryStore::default());
+        let sim = Simulation::new();
+        sim.set_conditions(Conditions {
+            network: http::NetworkConditions {
+                expensive: Some(true),
+                constrained: Some(true),
+            },
+            ..Conditions::default()
+        });
+        sim.handle(|_, _| true, |_| Ok(Reply::new(200, b"fixture")));
+        let request = |manual| {
+            let session = http::Session::new();
+            session.set_simulation(Some(sim.clone()));
+            let client = Client::builder(Endpoint::new("https://fixture.invalid/dav/").unwrap())
+                .session(session)
+                .policy(sync_policy(manual))
+                .build();
+            futures_lite::future::block_on(client.get(&ResourcePath::root(), None))
+        };
+        assert_eq!(request(true).unwrap().body, b"fixture");
+        assert_eq!(
+            request(false).unwrap_err().diagnostic_code(),
+            "network.expensive"
+        );
+        MANUAL_LIMITED_NETWORKS.set(false);
+        assert_eq!(
+            request(true).unwrap_err().diagnostic_code(),
+            "network.expensive"
+        );
+        assert_eq!(sim.requests().len(), 1);
+    }
+
+    #[test]
+    fn only_manual_sync_can_use_limited_networks() {
+        day_part_preferences::install_store(day_part_preferences::MemoryStore::default());
+        let flags = |manual| {
+            let policy = sync_policy(manual);
+            (policy.allow_expensive, policy.allow_constrained)
+        };
+        assert_eq!(flags(true), (true, true));
+        assert_eq!(flags(false), (false, false));
+        MANUAL_LIMITED_NETWORKS.set(false);
+        assert_eq!(flags(true), (false, false));
+        assert_eq!(flags(false), (false, false));
+        MANUAL_LIMITED_NETWORKS.reset();
+        assert_eq!(flags(true), (true, true));
+    }
+
+    #[test]
     fn local_journal_opens_without_server_or_keychain_and_rejects_wrong_identity() {
         crate::native::tests::wait(async {
             let dir = tempfile::tempdir().unwrap();
@@ -1171,7 +1244,7 @@ mod retry_tests {
             assert!(adapter::pending_uploads(&replica).await.unwrap() > 0);
             config.identity = Some(Identity::create_space_for(adapter::PROFILE).unwrap());
             assert!(
-                matches!(sync_client(config.clone(), &replica).await, Err(e) if e.message == "sync.wrong_space")
+                matches!(sync_client(config.clone(), &replica, sync_policy(false)).await, Err(e) if e.message == "sync.wrong_space")
             );
             replica.close().await.unwrap();
             drop(replica);

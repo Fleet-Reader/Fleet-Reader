@@ -49,6 +49,10 @@ fn reason(detail: &str) -> String {
         res::str::dav_writes_denied()
     } else if has("sync.busy") || has("sync.lock_file") || has("db.Busy") {
         res::str::dav_busy_error()
+    } else if (has("network.expensive") || has("network.constrained"))
+        && webdav::MANUAL_LIMITED_NETWORKS.get()
+    {
+        res::str::dav_restricted_manual()
     } else if has("network.expensive") || has("network.constrained") || has("network.cellular") {
         res::str::dav_restricted()
     } else if has("store.unauthorized") || has("HTTP 401") {
@@ -314,6 +318,24 @@ pub fn title(s: &Status) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restricted_network_guidance_tracks_the_manual_sync_setting() {
+        res::locales::install();
+        day_piece_settings::install_store(day_piece_settings::MemoryStore::default());
+        for code in ["network.expensive", "network.constrained"] {
+            assert_eq!(reason(code), res::str::dav_restricted_manual().format());
+        }
+        assert_eq!(
+            reason("network.cellular"),
+            res::str::dav_restricted().format()
+        );
+        webdav::MANUAL_LIMITED_NETWORKS.set(false);
+        assert_eq!(
+            reason("network.expensive"),
+            res::str::dav_restricted().format()
+        );
+    }
 
     #[test]
     fn only_journal_messages_are_links() {

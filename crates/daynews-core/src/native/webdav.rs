@@ -525,14 +525,8 @@ pub(super) async fn background_sync(replica: Replica, pending_only: bool) -> Res
     }) {
         return Ok(false);
     }
-    if pending_only {
-        let pending = replica.worker().read(|db| {
-            let pending = db.query_row::<(bool,)>("SELECT EXISTS(SELECT 1 FROM _day_sync_transactions WHERE local=1 AND published=0)",&[])?;
-            Ok(pending.is_some_and(|(pending,)| pending))
-        }).await?;
-        if !pending {
-            return Ok(false);
-        }
+    if pending_only && replica.pending_uploads().await? == 0 {
+        return Ok(false);
     }
     let config = read_config()?;
     if config.paused || config.disconnect_backup.is_some() {
@@ -1026,38 +1020,13 @@ pub(super) fn install() {
 // Retry-After is a lower bound. Permanent/security failures require explicit user retry;
 // request_soon cannot defeat server backoff. A manual Sync Now remains available.
 fn retry_delay(error: Option<&adapter::day_sync::Error>, failures: u32) -> Option<i64> {
-    use adapter::day_sync::{Error as E, StoreErrorKind as K};
-    let Some(error) = error else {
-        return Some(interval_seconds());
-    };
-    let backoff = (15_i64.saturating_mul(1_i64 << failures.min(6))).min(900);
-    match error {
-        E::WrongSpace
-        | E::UnsupportedFormat
-        | E::Retired
-        | E::Fork
-        | E::WrongEndpoint
-        | E::RemoteHistoryMissing
-        | E::InvalidWire
-        | E::Limit => None,
-        E::Database(e)
-            if !matches!(
-                e.kind,
-                day_persistence::DbErrorKind::Busy | day_persistence::DbErrorKind::Cancelled
-            ) =>
-        {
-            None
-        }
-        E::Store(s) => match s.kind {
-            K::Unauthorized | K::InsufficientStorage | K::Limit | K::Invalid => None,
-            K::Forbidden if failures >= 3 => None,
-            _ => Some(s.retry_after.map_or(backoff, |wait| {
-                backoff.max(wait.as_secs().min(i64::MAX as u64) as i64)
-            })),
+    error.map_or_else(
+        || Some(interval_seconds()),
+        |e| {
+            e.retry_delay(failures)
+                .map(|s| i64::try_from(s).unwrap_or(i64::MAX))
         },
-        E::Integrity | E::RemoteObjectsRejected { .. } if failures >= 3 => None,
-        _ => Some(backoff),
-    }
+    )
 }
 
 async fn remove_secret(account: String) -> Result<(), DbError> {

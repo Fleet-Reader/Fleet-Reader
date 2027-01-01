@@ -102,6 +102,11 @@ before expecting authenticated background sync.
 
 ## Sync diagnostics for developers
 
+Fleet Reader reads the applied frontier and pending upload count with
+`day_sync::Replica::progress`. A background wake can check `pending_uploads`
+without decoding the library. The app uses `day_sync::Error::retry_delay` to
+honor server retry delays and pause automatic retries for permanent failures.
+
 WebDAV sync records bounded, local diagnostics in `webdav-diagnostics.json` alongside
 `library.db`. The file retains the last 16 attempts and the last failed attempt separately,
 so successful polling and app restarts do not immediately erase the evidence. Each completed

@@ -220,55 +220,15 @@ pub async fn open(
     layout::seed(&replica).await?;
     Ok(replica)
 }
-/// The two counters used by the status UI and sync diagnostics. A full replica snapshot
-/// also decodes the content and merge candidates for every retained user choice.
-pub struct Progress {
-    pub frontier: std::collections::BTreeMap<String, u64>,
-    pub pending_uploads: u64,
-}
+pub use day_sync::ReplicaProgress as Progress;
 
 /// Count durable local transactions without fetching the replica or its frontier.
 pub async fn pending_uploads(replica: &Replica) -> Result<u64, DbError> {
-    replica
-        .worker()
-        .read(|db| {
-            db.try_with_connection(|c| {
-                Ok(c.query_one::<(u64,)>(
-                    "SELECT COUNT(*) FROM _day_sync_transactions WHERE local=1 AND published=0",
-                    &[],
-                )?
-                .unwrap_or_default()
-                .0)
-            })
-        })
-        .await
+    replica.pending_uploads().await
 }
 
 pub async fn progress(replica: &Replica) -> Result<Progress, DbError> {
-    replica
-        .worker()
-        .read(|db| {
-            db.try_with_connection(|c| {
-                let frontier = c
-                    .query_as::<(String, u64)>(
-                        "SELECT actor,sequence FROM _day_sync_frontiers",
-                        &[],
-                    )?
-                    .into_iter()
-                    .collect();
-                let (pending_uploads,) = c
-                    .query_one::<(u64,)>(
-                        "SELECT COUNT(*) FROM _day_sync_transactions WHERE local=1 AND published=0",
-                        &[],
-                    )?
-                    .unwrap_or_default();
-                Ok(Progress {
-                    frontier,
-                    pending_uploads,
-                })
-            })
-        })
-        .await
+    replica.progress().await
 }
 
 /// Seed only the creating device's existing local feeds and non-default user choices once.

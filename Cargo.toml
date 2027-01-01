@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.2"
+version = "0.4.3"
 
 # Lint policy: Clippy's default lints plus a short list that catches defects rather than style.
 # The project's CI treats every warning as an error (`cargo clippy --all-targets -- -D warnings`),
